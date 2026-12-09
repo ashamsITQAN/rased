@@ -16,7 +16,7 @@
     // o: { doc, file (the audio File), save: async (doc) => void, name, warn }
     host.innerHTML = "";
     const S = { gain: 1, doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
-    S.orig = JSON.stringify(S.T);
+    S.orig = JSON.stringify(S.T); S.origDoc = o.doc;
     const audio = el("audio", { preload: "auto" }); audio.src = URL.createObjectURL(o.file);
     // the bar
     const status = el("span", { class: "ed-dirty", role: "status" }, "");
@@ -38,10 +38,12 @@
     const tools = el("div", { class: "ed-tools" },
       btn("M  انقل أقرب علامة إلى المؤشر", "M", () => moveNearest()), btn("[  البداية عند المؤشر", "[", () => setEdge("start")), btn("]  النهاية عند المؤشر", "]", () => setEdge("end")),
       btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
-      btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(); S.T = JSON.parse(S.orig); S.sel = null; mark(); } }),
+      btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(true); S.T = JSON.parse(S.orig); S.doc = S.origDoc; S.sel = null; mark(); } }),
+      btn("↺ أضف إعادة", "في الكلمة المختارة إعادة لم تُرصد: ضع المؤشر حيث بدأ القارئ يعيد، ثم اختر الكلمة التي رجع إليها", () => repeatAsk()),
       btn("💾 احفظ", "Ctrl+S", () => save()));
     const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
     const detail = el("div", { class: "ed-detail" });
+    const rpBox = el("div", { class: "ed-rp", role: "region", "aria-label": "إضافة إعادة" }); rpBox.hidden = true;
     const list = el("div", { class: "ed-list", "aria-label": "قائمة الآيات" });
     // the list shows the ayahs or the sentences, as the reviewer chooses (Ahmad, 9 Dec 2026), kept for the next file
     let listK = "ayahs"; try { if (localStorage.getItem("tazmin-list") === "groups") listK = "groups"; } catch (e) {}
@@ -69,15 +71,20 @@
     if (DQ.length) {
       rv.append(el("h3", {}, "مواضع للسماع: " + AR(DQ.length)),
         el("p", { class: "hint" }, "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت. التلاوة المتصلة لا يكون فيها هذا، فالأغلب أن القارئ وقف ثم رجع فأعاد كلمات لم تُكتب إعادتها، وأزمنة تلك الكلمة غير موثوقة. اضغط الموضع لتسمعه من قبل السكتة."));
-      DQ.forEach((d) => rv.append(el("button", { class: "ed-ay", onclick: () => {
-        const i = items("words").findIndex((w) => w.ayah === d.ayah_number && w.index === d.word_index && Math.abs(w.start - d.start) < 0.05);
-        if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
-        seek(Math.max(0, d.quiet[0] - 2)); audio.play();
-      } }, el("span", { class: "n" }, "آية " + AR(d.ayah_number)), el("span", { class: "tx" }, "⏸ " + d.word + " — سكتة " + AR((d.quiet[1] - d.quiet[0]).toFixed(2)).replace(".", "٫") + " ث داخلها"), el("span", { class: "t" }, clock(d.quiet[0])))));
+      const wordOf = (d) => items("words").findIndex((w) => w.ayah === d.ayah_number && w.index === d.word_index && Math.abs(w.start - d.start) < 0.05);
+      DQ.forEach((d) => {
+        const listen = el("button", { class: "ed-ay", onclick: () => {
+          const i = wordOf(d); if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
+          seek(Math.max(0, d.quiet[0] - 2)); audio.play();
+        } }, el("span", { class: "n" }, "آية " + AR(d.ayah_number)), el("span", { class: "tx" }, "⏸ " + d.word + " — سكتة " + AR((d.quiet[1] - d.quiet[0]).toFixed(2)).replace(".", "٫") + " ث داخلها"), el("span", { class: "t" }, clock(d.quiet[0])));
+        const add = el("button", { class: "ed-rp-add", title: "القارئ رجع بعد هذه السكتة: اختر الكلمة التي رجع إليها" }, "↺ أضف إعادة");
+        add.onclick = () => { const i = wordOf(d); if (i < 0) { add.textContent = "لم أجد الكلمة (عُدّلت؟)"; return; } S.sel = { k: "words", i }; setActive("words"); paintDetail(); repeatAsk(i, d.quiet[1], () => { add.textContent = "✓ أُضيفت"; add.disabled = true; }); };
+        rv.append(el("div", { class: "ed-dq" }, listen, add));
+      });
     }
     // beside the list, the whole text of the ayah playing (or chosen), its word now marked: where the ayah begins and ends, to the eye
     const textBox = el("div", { class: "ed-text", "aria-live": "off" });
-    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, el("div", { class: "ed-lower" }, el("div", {}, listBar, list), textBox), audio);
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rpBox, rv, el("div", { class: "ed-lower" }, el("div", {}, listBar, list), textBox), audio);
     const ctx = canvas.getContext("2d");
 
     // peaks for the waveform
@@ -267,8 +274,52 @@
     function relabel() {   // a sentence's label: the words inside it
       const ws = items("words"); items("groups").forEach((g) => { const in_ = ws.filter((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end); if (in_.length) { g.label = in_.map((w) => w.label).join(" "); g.ayahs = [...new Set(in_.map((w) => w.ayah))].filter((a) => a > 0); } });
     }
-    function push() { S.undo.push(JSON.stringify(S.T)); if (S.undo.length > 200) S.undo.shift(); }
-    function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x); S.sel = null; mark(); paintDetail(); }
+    // withDoc: the file itself changes too (a going back added: words that were not in it), so it is kept for undo as well
+    function push(withDoc) { S.undo.push({ T: JSON.stringify(S.T), doc: withDoc ? S.doc : null }); if (S.undo.length > 200) S.undo.shift(); }
+    function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x.T); if (x.doc) S.doc = x.doc; S.sel = null; mark(); paintDetail(); }
+
+    /* A going back the model did not follow (Ahmad, at-Tawba 4): the reviewer says where the reading began again (the
+       playhead, or the end of the silence of a place to listen to) and to which word it went back; the page times the words
+       read again from that stretch of sound (o.align, the timing head), and they are added as words read again (↺): the word
+       whose time held them ends where its silence begins, and a sentence begins with the going back. Undo takes it away. */
+    function repeatAsk(xi, t0, done) {
+      const W_ = items("words"), close = () => btn("إلغاء", "", () => { rpBox.hidden = true; });
+      if (xi == null) xi = S.sel && S.sel.k === "words" ? S.sel.i : W_.findIndex((w) => audio.currentTime >= w.start && audio.currentTime < w.end);
+      const X = W_[xi]; rpBox.innerHTML = ""; rpBox.hidden = false;
+      if (!X) { rpBox.append(el("p", {}, "اختر في صف الكلمات الكلمة التي فيها الإعادة، أو ضع المؤشر داخلها، ثم اضغط «↺ أضف إعادة»."), close()); return; }
+      if (t0 == null) { const d = DQ.find((q) => q.ayah_number === X.ayah && q.word_index === X.index && Math.abs(q.start - X.start) < 0.05); t0 = d ? d.quiet[1] : audio.currentTime; }
+      if (!(t0 > X.start + 0.1 && t0 < X.end - 0.1)) { rpBox.append(el("p", {}, "ضع المؤشر داخل «" + X.label + "» حيث بدأ القارئ يعيد (بعد السكتة)، ثم اضغط «↺ أضف إعادة»."), close()); return; }
+      if (!o.align) { rpBox.append(el("p", {}, "حساب الإعادة يحتاج النموذج، وهو غير متاح هنا."), close()); return; }
+      // the words read before it, in order: the reading may have gone back to any of the last 15, or to this word itself
+      const before = W_.filter((w) => !w.rep && w.start < X.start).slice(-15).concat([X]);
+      const row = el("div", { class: "ed-rp-words" });
+      before.forEach((w, j) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة إلى «" + X.label + "»", () => repeatDo(X, before.slice(j), t0, done))));
+      rpBox.append(el("p", {}, el("strong", {}, "↺ إعادة: "), "بدأ القارئ يعيد عند " + clock(t0) + " داخل «" + X.label + "» (آية " + AR(X.ayah) + "). إلى أي كلمة رجع؟"), row,
+        el("p", { class: "hint" }, "تُحسب أزمنة الكلمات المعادة من الصوت بالنموذج، وتبدأ عندها جملة جديدة عليها ↺. «↶ تراجع» يزيلها."), close());
+      rpBox.scrollIntoView({ block: "nearest" });
+    }
+    async function repeatDo(X, seqItems, t0, done) {
+      rpBox.innerHTML = ""; const msg = el("p", { role: "status" }, "جارٍ حساب أزمنة الإعادة من الصوت…"); rpBox.append(msg);
+      try {
+        const seq = seqItems.map((w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.label }));
+        const times = await o.align(seq, t0, X.end);
+        if (times.some((t) => !t)) throw new Error("لم يجد النموذج كل الكلمات في هذا المقطع");
+        // the first reading ends where its silence begins (the quiet just before the playhead), else at the playhead
+        const q = S.sil && S.sil.longest(X.start, t0 + 0.05), qs = q && q[1] >= t0 - 0.15 ? q[0] : t0;
+        relabel(); push(true);
+        S.doc = Munajjam.repeatWords(Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), { ayah_number: X.ayah, word_index: X.index, start: X.start }, seq, times, qs);
+        X.end = Math.max(X.start + MIN, qs);
+        seq.forEach((w, j) => items("words").push({ start: times[j][0], end: times[j][1], label: w.word, ayah: w.ayah_number, index: w.word_index, rep: true }));
+        items("words").sort((a, b) => a.start - b.start);
+        // the sentence that held the word ends with its first reading, and a sentence of the going back begins after it
+        const G = items("groups"), gi = G.findIndex((g) => X.start >= g.start - 1e-6 && X.start < g.end);
+        let ni = -1;
+        if (gi >= 0) { const g = G[gi], b = Object.assign({}, g, { start: times[0][0], rep: true, at: { ayah_number: seq[0].ayah_number, word_index: seq[0].word_index, word: seq[0].word } }); g.end = X.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
+        relabel(); S.sel = ni >= 0 ? { k: "groups", i: ni } : null; if (ni >= 0) setActive("groups");
+        mark(); paintDetail(); rpBox.hidden = true; const n = seq.length; status.textContent = "● أُضيفت إعادة " + (n === 1 ? "كلمة واحدة" : n === 2 ? "كلمتين" : AR(n) + (n <= 10 ? " كلمات" : " كلمة")) + "، لم تُحفظ بعد"; seek(Math.max(0, qs - 1));
+        if (done) done();
+      } catch (e) { msg.textContent = "✗ لم تُحسب الإعادة: " + (e.message || e); rpBox.append(btn("إغلاق", "", () => { rpBox.hidden = true; })); }
+    }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
       try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }

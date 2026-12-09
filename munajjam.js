@@ -209,6 +209,8 @@
       const f = g.words[0], k = flat.findIndex((w) => w.ayah_number === f.ayah_number && w.word_index === f.word_index && Math.abs(w.start - f.start) < 0.05);
       if (k >= 0) back.add(k);
     });
+    // and where a word read again follows one that was not (a going back added by hand: addRepeat)
+    flat.forEach((w, k) => { if (w.is_repetition && (!k || !flat[k - 1].is_repetition)) back.add(k); });
     /* where the reader stops, a word ends where its sound ends and the next begins where the sound comes back: the model
        often carries a word into the silence (an-Nisa 15, سَبِيلًا 0.8 s past the voice), and the cut, in the middle of the
        silence, would fall inside it. Words inside a sentence keep the model's times. */
@@ -269,6 +271,30 @@
     for (let i = 0; i < n; i++) { const m = Math.max(-P.min[2 * i], P.max[2 * i], -P.min[2 * i + 1], P.max[2 * i + 1]); out[i] = Math.max(-120, 20 * Math.log10(m + 1e-12)); }
     return out;
   }
-  const api = { build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup };
+  /* addRepeat(doc, x, seq, times, quietStart, sil): a going back the model did not follow, told by the reviewer (Ahmad,
+     at-Tawba 4: after «عَلَيْكُمْ أَحَدًا» a stop, then «وَلَمْ يُظَاهِرُوا عَلَيْكُمْ أَحَدًا» again, all of it given to أَحَدًا).
+     x { ayah_number, word_index, start } the word whose time holds it; its first reading ends at quietStart. seq the words read
+     again, [{ ayah_number, word_index, word }] from the one gone back to up to x itself, and times their [start, end] in
+     seconds as the timing head placed them (the page aligns them: align.js on that stretch alone). Each is added to its
+     ayah as a word read again (is_repetition), and the sentences and cuts are made again: the going back begins one. */
+  function addRepeat(doc, x, seq, times, quietStart, sil) { return regroup(repeatWords(doc, x, seq, times, quietStart), sil); }
+  // the same, the sentences left as they are (the review screen splits the sentence itself, keeping the reviewer's own edits)
+  function repeatWords(doc, x, seq, times, quietStart) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (v) => Math.round(v * 1000) / 1000;
+    const ayah = (n) => (n === 0 ? out.basmala : out.ayahs.find((a) => a.ayah_number === n));
+    const A = ayah(x.ayah_number), e = A && A.words.find((w) => w.word_index === x.word_index && Math.abs(w.start - x.start) < 0.05);
+    if (!e) throw new Error("لم أجد الكلمة في الملف");
+    if (seq.length !== times.length || times.some((t) => !t)) throw new Error("لم تُحسب أزمنة كل الكلمات المعادة");
+    e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
+    seq.forEach((w, j) => {
+      const B = ayah(w.ayah_number); if (!B) return;
+      B.words.push({ word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true });
+      B.words.sort((p, q) => p.start - q.start);
+    });
+    out.doubts = (out.doubts || []).filter((d) => !(d.ayah_number === x.ayah_number && d.word_index === x.word_index && Math.abs(d.start - x.start) < 0.05));
+    out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
+    return out;
+  }
+  const api = { build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

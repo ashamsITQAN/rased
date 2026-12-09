@@ -62,6 +62,9 @@
   .ed-detail input { width: 110px; direction: ltr; }
   .ed-lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
   @media (max-width: 800px) { .ed-lower { grid-template-columns: 1fr; } }
+  .ed-dq { display: grid; grid-template-columns: 1fr auto; } .ed-dq .ed-rp-add { border-radius: 0; border-bottom: 1px solid var(--line); }
+  .ed-rp { border: 2px solid var(--gold); border-radius: 8px; padding: 8px 10px; margin: 6px 0; } .ed-rp p { margin: 4px 0; }
+  .ed-rp-words { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   .ed-listbar { display: flex; gap: 6px; margin-bottom: 6px; } .ed-listbar button[aria-checked="true"] { outline: 2px solid var(--gold); }
   .ed-list { position: relative; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .ed-text { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--card); }
@@ -335,13 +338,33 @@ async function review(q) {
   const out = await outDir(false), fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text()), file = await q.h.getFile();
   openEditor(doc, file, async (d) => { const w = await fh.createWritable(); await w.write(JSON.stringify(d, null, 1)); await w.close(); });
 }
+/* alignRepeat: the times of words read again (a going back the reviewer marked), from the stretch t0-t1 seconds alone: the
+   timing head over that audio, and step 10 of the engine with those words as the reading (align.js, no going back inside).
+   seq [{ ayah_number, word_index }]; returns [start, end] in seconds for each, or null where a word got no frame. */
+const planCache = new Map();
+async function alignRepeat(file, surah, basmala, seq, t0, t1) {
+  await ready();
+  const key = surah + ":" + basmala; if (!planCache.has(key)) planCache.set(key, plan(surah, basmala));
+  const pl = await planCache.get(key), P = [], pw = [];
+  seq.forEach((w, j) => pl.P.forEach((p, i) => { const x = pl.words[pl.pw[i]]; if (x.ayah === w.ayah_number && x.index === w.word_index) { P.push(p); pw.push(j); } }));
+  if (new Set(pw).size !== seq.length) throw new Error("لم أجد أصوات بعض الكلمات في مرجع النموذج");
+  const audio = await TazminAudio.openAudio(file), a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
+  const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+  for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
+  const h = (await session.finish()).get("timing_log_probs"), { st } = Tazmin.states(P, pw);
+  const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: 0, last: true, width: WIDTH, back: 0 });
+  const sp = Tazmin.spoken(r.visits, st, pw), at = (f) => a / RATE + (f * FRAME_MS) / 1000;
+  const cl = (v) => Math.max(t0, Math.min(t1, v));   // the head can give a frame or two past the stretch's end
+  return seq.map((_, j) => { const w = sp.words.find((x) => x.word === j); return w ? [cl(at(w.start)), cl(at(w.end))] : null; });
+}
 async function openEditor(doc, file, save) {
   if (editor && editor.isDirty() && !confirm("في المراجعة المفتوحة تعديلات لم تُحفظ. أتركها؟")) return;
   const warn = []; const m = await mp3Warn(file); if (m) warn.push(m);
   if (doc.audio_file && doc.audio_file !== file.name) warn.push("ملف التزمين كُتب للملف «" + doc.audio_file + "» وفتحتَ «" + file.name + "».");
   if (doc.total_repetitions) warn.push("في هذه السورة " + AR(doc.total_repetitions) + " موضع رجوع: الجمل والكلمات المعادة عليها ↺.");
   if (doc.not_timed && doc.not_timed.length) warn.push(AR(doc.not_timed.length) + " كلمة لم تصل إليها المطابقة، أولها في الآية " + AR(doc.not_timed[0].ayah_number) + ".");
-  editor = TazminEditor.open($("#editor"), { doc, file, save, title: doc.surah_name || "", warn });
+  const surah = doc.surah_number, bas = !!doc.basmala;
+  editor = TazminEditor.open($("#editor"), { doc, file, save, title: doc.surah_name || "", warn, align: (seq, t0, t1) => alignRepeat(file, surah, bas, seq, t0, t1) });
   $("#editor").scrollIntoView({ behavior: "smooth" });
 }
 
