@@ -45,7 +45,21 @@
     const head = el("div", { class: "ed-head" }, el("strong", {}, (o.title || "") + " — ", el("bdi", {}, o.file.name)), status);
     host.append(head);
     (o.warn || []).forEach((t) => host.append(el("div", { class: "warn" }, t)));
-    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, list, audio);
+    // what the review found (review.js): places to listen to, marked ⚑ on the words row
+    const RV = S.doc.review, flag = new Map(); ((RV && RV.places) || []).forEach((p) => flag.set(p.ayah_number + ":" + p.word_index, p));
+    const rvText = (p) => "⚑ " + p.says + (p.heard != null ? ": سُمع «" + p.heard + "» وفي الآية «" + p.ayah_has + "»" : "");
+    const rv = el("div", { class: "ed-rv" });
+    if (RV && RV.engine) {
+      const why = {}; (RV.not_checked || []).forEach((x) => { (why[x.why] = why[x.why] || []).push(AR(x.ayah_number)); });
+      rv.append(el("h3", {}, "مواضع للمراجعة: " + AR(RV.places.length)),
+        el("p", { class: "hint" }, "ما سمعه النموذج مخالفًا لما في الآية، بمحرّك Quran Lab الموثَّق وأشدّ مستوياته (strict)، في " + AR(RV.ayahs_checked) + " آية و" + AR(RV.places_checked) + " موضعًا. استمع إليها بنفسك: قد يخطئ النموذج، ولا يغني عن شيخ متقن. ولا يكشف كلمة سقطت أو زيدت." +
+          Object.keys(why).map((k) => " لم تُراجَع (" + (TazminReview.WHY[k] || k) + "): " + why[k].join("، ") + ".").join("")));
+      RV.places.forEach((p) => rv.append(el("button", { class: "ed-ay", onclick: () => {
+        const i = items("words").findIndex((w) => w.ayah === p.ayah_number && w.index === p.word_index && !w.rep); if (i < 0) return;
+        S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem();
+      } }, el("span", { class: "n" }, "آية " + AR(p.ayah_number)), el("span", { class: "tx" }, p.word + " — " + rvText(p)), el("span", { class: "t" }, clock(p.start)))));
+    } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, list, audio);
     const ctx = canvas.getContext("2d");
 
     // peaks for the waveform
@@ -105,7 +119,7 @@
           if (x2 - x1 > 14) {
             ctx.save(); ctx.beginPath(); ctx.rect(x1 + 3, y, x2 - x1 - 6, ROW); ctx.clip();
             ctx.fillStyle = ink; ctx.font = (cur ? "bold " : "") + "15px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
-            const lab = k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ " : "") + it.label;   // ↺: read again after going back
+            const lab = k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ " : "") + (k === "words" && !it.rep && flag.has(it.ayah + ":" + it.index) ? "⚑ " : "") + it.label;   // ↺: read again after going back; ⚑: a place to listen to
             ctx.fillText((cur ? "▸ " : "") + lab, (Math.max(x1, 0) + Math.min(x2, w)) / 2, y + ROW / 2); ctx.restore();
             if (cur) { ctx.fillStyle = ink; ctx.fillRect(x1 + 3, y + ROW - 8, x2 - x1 - 6, 2); }
           }
@@ -224,6 +238,7 @@
       const num = (e) => { const inp = el("input", { type: "number", step: "0.01", value: it[e].toFixed(3), "aria-label": e === "start" ? "البداية بالثواني" : "النهاية بالثواني" }); inp.onchange = () => { push(); edgeMove(S.sel.k, S.sel.i, e, +inp.value); mark(); paintDetail(); }; return inp; };
       detail.append(el("strong", {}, name + ": " + lab), el("label", {}, "البداية ", num("start")), el("label", {}, "النهاية ", num("end")),
         el("span", { class: "hint" }, "المدة " + (it.end - it.start).toFixed(2) + " ث" + cutText()),
+        S.sel.k === "words" && !it.rep && flag.has(it.ayah + ":" + it.index) ? el("span", { class: "ed-flag" }, rvText(flag.get(it.ayah + ":" + it.index))) : "",
         btn("▶ استمع", "", () => playItem()), btn("السابق ◂", "←", () => { setActive(S.sel.k); step(-1); }), btn("▸ التالي", "→", () => { setActive(S.sel.k); step(1); }));
     }
     function cutsFor(k) {   // as the saved file will have them: the sentences after the basmala, as its cuts are made

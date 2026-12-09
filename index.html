@@ -9,6 +9,7 @@
 <script src="audio.js"></script>
 <script src="munajjam.js"></script>
 <script src="editor.js"></script>
+<script src="review.js"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
@@ -58,6 +59,8 @@
   .ed-ay .n { font-weight: 700; } .ed-ay .t { direction: ltr; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
   .ed-ay .tx { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ed-ay.cur { background: var(--soft); font-weight: 700; } .ed-ay.sel { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .ed-rv { margin: 6px 0 10px; } .ed-rv h3 { margin: 4px 0; font-size: 17px; } .ed-rv .ed-ay { grid-template-columns: 70px 1fr 90px; }
+  .ed-flag { font-weight: 700; border: 1px dashed var(--gold); border-radius: 6px; padding: 2px 8px; }
   pre { white-space: pre-wrap; direction: ltr; text-align: left; font-size: 12px; }
 </style>
 </head>
@@ -79,7 +82,8 @@
       <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
       <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
       <div><label class="check"><input id="basmala" type="checkbox" checked> في أول كل سورة البسملة <span class="hint">(إلا الفاتحة والتوبة)</span></label>
-           <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label></div>
+           <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label>
+           <label class="check"><input id="rv" type="checkbox" checked> راجع التلاوة أيضًا <span class="hint">آيةً آيةً بمحرّك Quran Lab؛ يضاعف وقت النموذج</span></label></div>
     </div>
   </section>
 
@@ -122,7 +126,7 @@ const qlWords = { needs_connection: "اتصل بالإنترنت ثم حاول �
 const qlSay = (e) => (e && qlWords[e.code]) || "تعذّر" + (e && e.code ? " (" + e.code + ")" : "") + (e && e.message ? ": " + e.message : ".");
 const sss = (n) => String(n).padStart(3, "0");
 const outFile = (n) => sss(n) + "_" + META.surahs[n].name.replace(/\s+/g, "_") + ".json";
-const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked, recording: $("#rec").value, leadMs: Math.round(Math.max(0, +$("#lead").value || 0) * 1000) });
+const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked, recording: $("#rec").value, leadMs: Math.round(Math.max(0, +$("#lead").value || 0) * 1000), review: $("#rv").checked });
 
 async function boot() {
   const [m, s] = await Promise.all([fetch("/public/data/meta.json").then((r) => r.json()), fetch("/public/data/search.json").then((r) => r.json())]);
@@ -211,15 +215,23 @@ async function timeFile(file, surah, o, onStep) {
   const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file);
-  return Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
+  const doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
+  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js", location.href).href, onStep, stop: () => cancelled });
+  return doc;
 }
 
-async function mp3Warn(file) {   // an MP3 with no length header (Xing, Info, VBRI) can play off its times in browsers
+async function mp3Warn(file) {   // a VBR MP3 with no length header (Xing, Info, VBRI) can play off its times in browsers; a CBR one plays true
   if (!/\.mp3$/i.test(file.name)) return null;
-  const b = new Uint8Array(await file.slice(0, 1 << 16).arrayBuffer()); let o = 0;
+  const b = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer()); let o = 0;
   if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) o = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]);
   const s = String.fromCharCode(...b.subarray(o, Math.min(b.length, o + 4096)));
-  return /Xing|Info|VBRI/.test(s) ? null : "ملف MP3 بلا ترويسة طول (Xing/Info/VBRI): الأزمنة حُسبت من الصوت كله فهي صحيحة، لكن التشغيل هنا وفي بعض المتصفحات قد يتأخر أو يتقدم عنها. للمراجعة الدقيقة استعمل WAV.";
+  if (/Xing|Info|VBRI/.test(s)) return null;
+  const KB = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], SR = [44100, 48000, 32000], seen = new Set();
+  while (o + 4 < b.length && seen.size < 2) {   // MPEG-1 layer III frames: one bitrate all through is CBR
+    if (b[o] === 0xff && (b[o + 1] & 0xfe) === 0xfa) { const bi = b[o + 2] >> 4, si = (b[o + 2] >> 2) & 3; if (bi > 0 && bi < 15 && si < 3) { seen.add(bi); o += Math.floor((144000 * KB[bi]) / SR[si]) + ((b[o + 2] >> 1) & 1); continue; } }
+    o += 1;
+  }
+  return seen.size < 2 ? null : "ملف MP3 متغيّر المعدّل (VBR) بلا ترويسة طول (Xing/Info/VBRI): الأزمنة حُسبت من الصوت نفسه فهي صحيحة، لكن التشغيل والقفز هنا وفي بعض المتصفحات قد يتأخر أو يتقدم عنها. للمراجعة الدقيقة استعمل WAV، أو أضف الترويسة للملف.";
 }
 
 // the folder
@@ -263,7 +275,7 @@ async function runQueue() {
       const file = await q.h.getFile();
       const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); });
       const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
-      q.state = "done"; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
+      q.state = "done"; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
     } catch (e) { console.error(e); if (e.code === "cancelled") { q.state = "wait"; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
   }
