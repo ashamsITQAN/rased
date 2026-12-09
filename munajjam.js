@@ -23,22 +23,38 @@
      mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms.
      Badr al-Turki's al-Anfal: the model often carries a word 0.2 s into the silence after it, so a stop at an ayah's end can
      leave a gap under min_pause; the silence is measured on into the words' edges. */
-  const QUIET_PART = 0.25, QUIET_MIN = 0.1;
+  const QUIET_PART = 0.25, QUIET_MIN = 0.1, EDGES = "sound at stops, 2";   // EDGES: the rule's name in the file (a new rule, a new name)
   function silences(levels) {
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
     if (so.length < 100) return null;
     const at = (q) => so[Math.floor(q * (so.length - 1))], floor = at(0.02), speech = at(0.9), line = floor + QUIET_PART * (speech - floor);
     const edge = floor + (QUIET_PART / 2) * (speech - floor);   // where a sound begins or ends: half as far from the silence
+    // the stretches under a level from frame A to B, 30 ms or longer (a dip of 10-20 ms inside the voice is not silence)
+    const runs = (A, B, lim) => { const out = []; let x = -1; for (let i = A; i <= B; i++) { const q = i < B && levels[i] < lim; if (q && x < 0) x = i; if (!q && x >= 0) { if (i - x >= 3) out.push([x, i]); x = -1; } } return out; };
     return {
       floor, speech, line, edge,
       // at a stop between a and b: [where the sound before it ends, where the sound after it begins], the soft rise and fall
       // of the voice counted as sound (an-Nisa, Badr al-Turki: the start of يَا أَيُّهَا found so fell on Ahmad's own marks, 0-20 ms)
       edges(a, b, lo, hi) {
-        const q = this.around(a, b, lo, hi); if (!q) return null;
-        let e = Math.round(q[0] * 100), s = Math.round(q[1] * 100);
-        while (e < s && levels[e] >= edge) e += 1;
-        while (s - 1 > e && levels[s - 1] >= edge) s -= 1;
+        const h = this.hull(a, b, lo, hi); if (!h) return null;
+        // the silence runs from the first moment under the edge to the last (a breath taken inside it stays in it: al-Mulk 2)
+        const h0 = Math.round(h[0] * 100), h1 = Math.round(h[1] * 100); let e = -1, s = -1;
+        runs(h0, h1, edge).forEach(([x, y]) => { if (e < 0) e = x; s = y; });
+        // a breath too short to fall under the edge (al-Minshawi, Ya-Sin 6): the quiet itself, marked soft (the words' edges are
+        // then left as they are, so a second pass finds the same stop)
+        if (e < 0 || s - e < 3) return Object.assign([h[0], h[1]], { soft: true });
         return [e / 100, s / 100];
+      },
+      // all the quiet of the gap a-b, from its first quiet moment to its last, carried on through quiet into the words on either
+      // side (no further than lo and hi); with none in the gap, the quiet found by around
+      hull(a, b, lo, hi) {
+        let i0 = -1, i1 = -1;
+        if (b > a) runs(Math.max(0, Math.ceil(a * 100 - 1e-6)), Math.min(levels.length, Math.floor(b * 100 + 1e-6)), line).forEach(([x, y]) => { if (i0 < 0) i0 = x; i1 = y; });
+        if (i0 < 0) return this.around(a, b, lo, hi);
+        const L = Math.max(0, Math.ceil((lo == null ? a : lo) * 100 - 1e-6)), H = Math.min(levels.length, Math.floor((hi == null ? b : hi) * 100 + 1e-6));
+        while (i0 - 1 >= L && levels[i0 - 1] < line) i0 -= 1;
+        while (i1 < H && levels[i1] < line) i1 += 1;
+        return [i0 / 100, i1 / 100];
       },
       longest(a, b) {   // the longest quiet stretch between a and b seconds: [start, end] in seconds, or null
         let best = null, s = -1; const i0 = Math.max(0, Math.ceil(a * 100 - 1e-6)), i1 = Math.min(levels.length, Math.floor(b * 100 + 1e-6));
@@ -51,25 +67,36 @@
       },
       // the quiet stretch of the gap a-b, carried on through quiet into the words on either side (no further than lo and hi):
       // the model's times often end a word, or begin one, inside the silence around it
+      // when the gap holds no quiet (or there is no gap: the model can end one word and begin the next inside the silence, an-Nisa
+      // 73-74), the quiet is looked for from the middle of the word before to the middle of the word after
       around(a, b, lo, hi) {
-        const q = this.longest(a, b); if (!q) return null;
+        let q = b > a ? this.longest(a, b) : null;
+        if (!q && lo != null && hi != null) q = this.longest(a - (a - lo) / 2, b + (hi - b) / 2);
+        if (!q) return null;
         let s0 = Math.round(q[0] * 100), s1 = Math.round(q[1] * 100); const L = Math.max(0, Math.ceil((lo == null ? a : lo) * 100 - 1e-6)), H = Math.min(levels.length, Math.floor((hi == null ? b : hi) * 100 + 1e-6));
         while (s0 - 1 >= L && levels[s0 - 1] < line) s0 -= 1;
         while (s1 < H && levels[s1] < line) s1 += 1;
         return [s0 / 100, s1 / 100];
       },
       // a pause: the sound goes quiet in the gap, the gap or that silence lasting min at least
-      pause(a, b, min, lo, hi) { const q = b > a && this.around(a, b, lo, hi); return !!q && q[1] - q[0] >= QUIET_MIN - 1e-9 && (b - a >= min - 1e-9 || q[1] - q[0] >= min - 1e-9); },
+      // (a silence of min or more inside a word's time is a stop the model's times hid: fluent recitation has none)
+      pause(a, b, min, lo, hi) {
+        const q = b >= a && this.around(a, b, lo, hi); if (!q) return false;
+        const len = q[1] - q[0], inGap = q[0] <= b + 1e-9 && q[1] >= a - 1e-9;
+        return len >= QUIET_MIN - 1e-9 && ((inGap && b - a >= min - 1e-9) || len >= min - 1e-9);
+      },
     };
   }
   /* cutSeq: dry, the cut in the middle of the quiet between two items (of the gap, when the sound never goes quiet in it) */
   function cutSeq(items, dur, mode, lead, sil) {
     const r = (x) => Math.round(x * 1000) / 1000;
     items.forEach((it, i) => {
-      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.edges(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
-      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? (q[0] + q[1]) / 2 : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
+      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd;
+      let q = gap >= 0 && mode !== "reverb" && sil ? sil.edges(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
+      if (q && (q[0] > it.start + 0.005 || q[1] < prevEnd - 0.005)) q = null;   // a silence at the meeting of the two, not one inside either
+      const b = q ? (q[0] + q[1]) / 2 : gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
       it.cut_start = r(Math.max(0, b));
-      if (i) items[i - 1].cut_end = r(gap <= 0 ? Math.max(items[i - 1].end, it.start) : b);
+      if (i) items[i - 1].cut_end = r(gap <= 0 && !q ? Math.max(items[i - 1].end, it.start) : b);
     });
     const last = items[items.length - 1];
     if (last) last.cut_end = r(dur == null || dur < last.end ? last.end : mode === "reverb" ? dur : last.end + (dur - last.end) / 2);
@@ -181,13 +208,24 @@
     /* where the reader stops, a word ends where its sound ends and the next begins where the sound comes back: the model
        often carries a word into the silence (an-Nisa 15, سَبِيلًا 0.8 s past the voice), and the cut, in the middle of the
        silence, would fall inside it. Words inside a sentence keep the model's times. */
-    if (sil) {
-      const all = flat.slice(); if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => { if (w.start != null && w.end != null) all.push(w); });
-      all.sort((x, y) => x.start - y.start);
+    // the stops, decided once on the times as they came (before any edge moves): the word each one comes before
+    const all = flat.slice(); if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => { if (w.start != null && w.end != null) all.push(w); });
+    all.sort((x, y) => x.start - y.start);
+    const findStops = () => {
+      const st = new Set();
       for (let i = 1; i < all.length; i++) {
         const p = all[i - 1], w = all[i];
-        if (w.start < p.end || !sil.pause(p.end, w.start, minPause, p.start, w.end)) continue;
-        const q = sil.edges(p.end, w.start, p.start, w.end); if (!q) continue;
+        if (sil ? w.start >= p.end && sil.pause(p.end, w.start, minPause, p.start, w.end) : w.start - p.end >= minPause - 1e-9) st.add(w);
+      }
+      return st;
+    };
+    let stops = findStops();
+    if (sil && doc.word_edges !== EDGES) {   // once only: a file whose edges came from the sound by this rule keeps them
+      for (let i = 1; i < all.length; i++) {
+        const p = all[i - 1], w = all[i];
+        if (!stops.has(w)) continue;
+        // (a silence shorter than min_pause under a breath, al-Mulk 2:8: the edges stay, so a second pass finds the same stop)
+        const q = sil.edges(p.end, w.start, p.start, w.end); if (!q || q.soft || q[1] - q[0] < minPause - 1e-9) continue;
         p.end = r(Math.max(p.start + 0.02, q[0])); w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
       }
       // the first word begins, and the last ends, with their sound too (the silence before and after the recitation)
@@ -197,11 +235,12 @@
       const span = (x, ws) => { const v = ws.filter((w) => w.start != null && w.end != null); if (v.length) { x.start = r(Math.min(...v.map((w) => w.start))); x.end = r(Math.max(...v.map((w) => w.end))); } };
       out.ayahs.forEach((a) => span(a, a.words || []));
       if (out.basmala && out.basmala.words) span(out.basmala, out.basmala.words);
-      out.word_edges = "sound at stops";
+      out.word_edges = EDGES;
+      stops = findStops();   // the sentences from the edges as they now are: a second pass, moving nothing, finds the same
     }
     const groups = []; let g = null;
     flat.forEach((w, i) => {
-      if (!g || back.has(i) || (sil ? sil.pause(flat[i - 1].end, w.start, minPause, flat[i - 1].start, w.end) : w.start - flat[i - 1].end >= minPause - 1e-9)) groups.push((g = { back: back.has(i), ws: [] }));
+      if (!g || back.has(i) || stops.has(w)) groups.push((g = { back: back.has(i), ws: [] }));
       g.ws.push(w);
     });
     const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
