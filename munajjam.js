@@ -28,8 +28,18 @@
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
     if (so.length < 100) return null;
     const at = (q) => so[Math.floor(q * (so.length - 1))], floor = at(0.02), speech = at(0.9), line = floor + QUIET_PART * (speech - floor);
+    const edge = floor + (QUIET_PART / 2) * (speech - floor);   // where a sound begins or ends: half as far from the silence
     return {
-      floor, speech, line,
+      floor, speech, line, edge,
+      // at a stop between a and b: [where the sound before it ends, where the sound after it begins], the soft rise and fall
+      // of the voice counted as sound (an-Nisa, Badr al-Turki: the start of يَا أَيُّهَا found so fell on Ahmad's own marks, 0-20 ms)
+      edges(a, b, lo, hi) {
+        const q = this.around(a, b, lo, hi); if (!q) return null;
+        let e = Math.round(q[0] * 100), s = Math.round(q[1] * 100);
+        while (e < s && levels[e] >= edge) e += 1;
+        while (s - 1 > e && levels[s - 1] >= edge) s -= 1;
+        return [e / 100, s / 100];
+      },
       longest(a, b) {   // the longest quiet stretch between a and b seconds: [start, end] in seconds, or null
         let best = null, s = -1; const i0 = Math.max(0, Math.ceil(a * 100 - 1e-6)), i1 = Math.min(levels.length, Math.floor(b * 100 + 1e-6));
         for (let i = i0; i <= i1; i++) {
@@ -56,7 +66,7 @@
   function cutSeq(items, dur, mode, lead, sil) {
     const r = (x) => Math.round(x * 1000) / 1000;
     items.forEach((it, i) => {
-      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.around(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
+      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.edges(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
       const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? (q[0] + q[1]) / 2 : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
       it.cut_start = r(Math.max(0, b));
       if (i) items[i - 1].cut_end = r(gap <= 0 ? Math.max(items[i - 1].end, it.start) : b);
@@ -177,10 +187,13 @@
       for (let i = 1; i < all.length; i++) {
         const p = all[i - 1], w = all[i];
         if (w.start < p.end || !sil.pause(p.end, w.start, minPause, p.start, w.end)) continue;
-        const q = sil.around(p.end, w.start, p.start, w.end);
-        if (q[0] < p.end) p.end = r(Math.max(p.start + 0.02, q[0]));
-        if (q[1] > w.start) w.start = r(Math.min(w.end - 0.02, q[1]));
+        const q = sil.edges(p.end, w.start, p.start, w.end); if (!q) continue;
+        p.end = r(Math.max(p.start + 0.02, q[0])); w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
       }
+      // the first word begins, and the last ends, with their sound too (the silence before and after the recitation)
+      const f = all[0], l = all[all.length - 1], dur = out.audio_duration;
+      if (f && f.start > 0) { const q = sil.edges(0, f.start, 0, f.end); if (q) f.start = r(Math.min(f.end - 0.02, q[1])); }
+      if (l && dur && dur > l.end) { const q = sil.edges(l.end, dur, l.start, dur); if (q) l.end = r(Math.max(l.start + 0.02, q[0])); }
       const span = (x, ws) => { const v = ws.filter((w) => w.start != null && w.end != null); if (v.length) { x.start = r(Math.min(...v.map((w) => w.start))); x.end = r(Math.max(...v.map((w) => w.end))); } };
       out.ayahs.forEach((a) => span(a, a.words || []));
       if (out.basmala && out.basmala.words) span(out.basmala, out.basmala.words);
