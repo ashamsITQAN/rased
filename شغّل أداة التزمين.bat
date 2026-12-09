@@ -6,4 +6,4 @@ cd /d "%~dp0..\.."
 start "" "http://localhost:8771/tools/tazmin/"
 echo أداة التزمين تعمل على http://localhost:8771/tools/tazmin/
 echo أغلق هذه النافذة لإيقافها.
-python -m http.server 8771 --bind 127.0.0.1
+python tools/tazmin/serve.py 8771

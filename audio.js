@@ -2,14 +2,33 @@
    openAudio(file) gives { duration, read(a, n), peaks(onProgress) }: read returns n mono samples at 16 kHz from sample a,
    for the model; peaks the min and max of every 5 ms, for the waveform. A WAV file is read piece by piece (a surah of the
    Mu'allim mushaf is 1.4 GB), resampled by the browser's own resampler; any other file is decoded whole.
-   sha256(file, onProgress) is the file's SHA-256, read piece by piece, as Munajjam's audio_sha256. */
+   sha256(file, onProgress) is the file's SHA-256, read piece by piece, as Munajjam's audio_sha256.
+   Both take reopen, a function that gives the file afresh: a File the browser handed over stops being readable when the
+   file is touched on the disk while it is read (a sync program, an external drive that slept), and Chrome then says
+   NotReadableError. The piece is read again from the file reopened, after a wait, a few times; a file whose size changed
+   meanwhile is not the same recording, and stops the work. */
 (function (root) {
   "use strict";
   const RATE = 16000, PEAK = 80;   // a peak every 80 samples at 16 kHz: 5 ms
-  const PIECE = 8 << 20;
+  const PIECE = 8 << 20, WAITS = [1, 3, 10, 30, 60];   // seconds between tries
+  function source(file, reopen) {   // reads bytes [a, b) of the file, reopening it when the browser can no longer read it
+    let cur = file; const size = file.size;
+    async function bytes(a, b) {
+      for (let k = 0; ; k++) {
+        try { return await (a == null ? cur.arrayBuffer() : cur.slice(a, b).arrayBuffer()); }
+        catch (e) {
+          if (!reopen || k >= WAITS.length || (e && e.name && !/NotReadable|NotFound|Abort/.test(e.name))) throw e;
+          console.warn("[tazmin] reading again, try " + (k + 2), e && e.name);
+          await new Promise((r) => setTimeout(r, WAITS[k] * 1000));
+          try { const f = await reopen(); if (f.size !== size) throw Object.assign(new Error("الملف تغيّر على القرص أثناء التزمين."), { code: "file_changed" }); cur = f; } catch (x) { if (x.code === "file_changed") throw x; }
+        }
+      }
+    }
+    return { bytes, size };
+  }
 
-  async function wavInfo(file) {
-    const h = new DataView(await file.slice(0, Math.min(file.size, 1 << 16)).arrayBuffer());
+  async function wavInfo(file, src) {
+    const h = new DataView(await src.bytes(0, Math.min(file.size, 1 << 16)));
     const tag = (o) => String.fromCharCode(h.getUint8(o), h.getUint8(o + 1), h.getUint8(o + 2), h.getUint8(o + 3));
     if (h.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
     let o = 12, fmt = null;
@@ -42,10 +61,10 @@
     return out;
   }
 
-  async function openAudio(file) {
-    const w = await wavInfo(file);
+  async function openAudio(file, reopen) {
+    const src = source(file, reopen), w = await wavInfo(file, src);
     if (!w) {   // mp3, m4a, flac, ogg: decoded whole at 16 kHz by the browser
-      const ab = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(await file.arrayBuffer());
+      const ab = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(await src.bytes());
       const x = new Float32Array(ab.length);
       for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += d[i] / ab.numberOfChannels; }
       return {
@@ -57,7 +76,7 @@
     const length = Math.floor((w.frames * RATE) / w.rate);
     async function raw(f0, n) {   // n source frames from frame f0, mono
       f0 = Math.max(0, f0); n = Math.max(0, Math.min(n, w.frames - f0));
-      const buf = await file.slice(w.data + f0 * w.frame, w.data + (f0 + n) * w.frame).arrayBuffer();
+      const buf = await src.bytes(w.data + f0 * w.frame, w.data + (f0 + n) * w.frame);
       return toMono(buf, w, n);
     }
     async function read(a, n) {
@@ -110,11 +129,12 @@
       H[0] += a; H[1] += bb; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
     }
   }
-  async function sha256(file, onProgress) {
+  async function sha256(file, onProgress, reopen) {
+    const src = source(file, reopen);
     const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]), W = new Int32Array(64);
     let rest = new Uint8Array(0);
     for (let o = 0; o < file.size; o += PIECE) {
-      const chunk = new Uint8Array(await file.slice(o, Math.min(file.size, o + PIECE)).arrayBuffer());
+      const chunk = new Uint8Array(await src.bytes(o, Math.min(file.size, o + PIECE)));
       const b = new Uint8Array(rest.length + chunk.length); b.set(rest); b.set(chunk, rest.length);
       const n = b.length - (b.length % 64); blocks(H, b, n, W); rest = b.slice(n);
       if (onProgress) onProgress(Math.min(1, (o + PIECE) / file.size));

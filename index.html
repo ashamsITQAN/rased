@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تزمين التلاوات</title>
 <script src="quranlab-key.js"></script>
-<script src="align.js"></script>
-<script src="audio.js"></script>
-<script src="munajjam.js"></script>
-<script src="editor.js"></script>
-<script src="review.js"></script>
+<script src="align.js?v=2"></script>
+<script src="audio.js?v=2"></script>
+<script src="munajjam.js?v=2"></script>
+<script src="editor.js?v=2"></script>
+<script src="review.js?v=2"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
@@ -50,6 +50,10 @@
   .ed-time { margin-inline-start: auto; direction: ltr; font-variant-numeric: tabular-nums; font-weight: 700; }
   .ed-canvas { display: block; width: 100%; direction: ltr; border: 1px solid var(--line); border-radius: 8px; outline: none; }
   .ed-canvas:focus-visible { outline: 3px solid var(--gold); }
+  .ed-wrap { position: relative; }
+  .ed-zoom { position: absolute; top: 48px; left: 6px; display: flex; gap: 4px; align-items: center; direction: rtl; }
+  .ed-zoom button { padding: 1px 9px; font-size: 15px; background: var(--card); opacity: .92; }
+  .ed-zl { font-size: 12px; color: var(--mute); background: var(--card); padding: 1px 6px; border-radius: 6px; }
   .ed-load { padding: 8px; color: var(--mute); }
   .ed-detail { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 4px; min-height: 52px; }
   .ed-detail label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
@@ -97,6 +101,7 @@
       <button id="one">زمّن الملف</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
+    <p id="eta" class="hint" aria-live="polite"></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
     <progress id="total" hidden></progress>
@@ -121,9 +126,30 @@ const BAR = 1;                                     // token 1 is the word bar, a
 const AUDIO = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma)$/i;
 let META = null, WORDS = null, client = null, model = null, dirHandle = null, queue = [], paused = false, cancelled = false, busy = false, editor = null;
 const say = (t) => { $("#status").textContent = t; };
+/* The time counter: the length of each file (read from its header by the browser, nothing decoded), and how long the model
+   takes, as measured on this computer (Ya-Sin, al-Inshiqaq: about 7.5 minutes an hour of audio to time, about 9.5 more to look
+   over), then from the files done in this run. */
+const SPEED = { time: 0.125, review: 0.16 }, ran = { audio: 0, secs: 0 };
+const hm = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? AR(h) + " س " + AR(m) + " د" : m ? AR(m) + " د" : AR(sec) + " ث"; };
+const rate = () => (ran.audio > 120 ? ran.secs / ran.audio : SPEED.time + ($("#rv").checked ? SPEED.review : 0));
+function lengthOf(file) {   // seconds, from the file's header, by the browser
+  return new Promise((res) => {
+    const a = new Audio(), url = URL.createObjectURL(file), done = (v) => { URL.revokeObjectURL(url); a.removeAttribute("src"); res(v); };
+    a.preload = "metadata"; a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration : 0); a.onerror = () => done(0); a.src = url; setTimeout(() => done(0), 15000);
+  });
+}
+function paintEta(run) {
+  const todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && q.state !== "done" && q.state !== "err");
+  const all = queue.reduce((s, q) => s + (q.len || 0), 0), left = todo.reduce((s, q) => s + (q.len || 0) * (q.state === "run" ? 1 - (q.part || 0) : 1), 0);
+  if (!queue.length) { $("#eta").textContent = ""; return; }
+  const unknown = queue.some((q) => q.len == null) ? " (جارٍ حساب مدة الملفات…)" : "";
+  let t = "⏱ في المجلد " + hm(all) + " صوت" + unknown + ". المتبقي للتزمين " + hm(left) + " صوت، ويستغرق نحو " + hm(left * rate()) + ($("#rv").checked ? " مع المراجعة" : " بلا مراجعة") + (ran.audio > 120 ? " (بسرعة هذا التشغيل)" : " (تقدير من تجارب هذا الحاسب)");
+  if (run) { const el = (performance.now() - run) / 1000; t += " · مضى " + hm(el) + " · ينتهي نحو الساعة " + new Date(Date.now() + left * rate() * 1000).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" }); }
+  $("#eta").textContent = t + ".";
+}
 const prog = (el, v) => { const p = $(el); if (v == null) p.hidden = true; else { p.hidden = false; p.value = v; } };
 const qlWords = { needs_connection: "اتصل بالإنترنت ثم حاول مرة أخرى.", invalid_key: "مفتاح Quran Lab غير موجود في quranlab-key.js.", download_failed: "تعذّر تنزيل النموذج الآن؛ حاول لاحقًا." };
-const qlSay = (e) => (e && qlWords[e.code]) || "تعذّر" + (e && e.code ? " (" + e.code + ")" : "") + (e && e.message ? ": " + e.message : ".");
+const qlSay = (e) => (e && e.name === "NotReadableError" ? "تعذّرت قراءة الملف بعد عدة محاولات: قد يكون برنامج آخر يغيّره (مثل Dropbox أو OneDrive) أو انفصل القرص. اضغط «ابدأ» مرة أخرى لتُعاد هذه السورة وحدها." : e && e.code === "file_changed" ? e.message + " اضغط «ابدأ» مرة أخرى لتُعاد." : null) || (e && qlWords[e.code]) || "تعذّر" + (e && e.code ? " (" + e.code + ")" : "") + (e && e.message ? ": " + e.message : ".");
 const sss = (n) => String(n).padStart(3, "0");
 const outFile = (n) => sss(n) + "_" + META.surahs[n].name.replace(/\s+/g, "_") + ".json";
 const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked, recording: $("#rec").value, leadMs: Math.round(Math.max(0, +$("#lead").value || 0) * 1000), review: $("#rv").checked });
@@ -180,9 +206,9 @@ async function plan(surah, basmala) {   // the expected units of the surah, ayah
 
 /* One file: takes of about five minutes cut where it is quietest, each heard by the model and aligned from where the one
    before ended; then the spoken words in time order, with every going back. */
-async function timeFile(file, surah, o, onStep) {
+async function timeFile(file, surah, o, onStep, reopen) {
   await ready();
-  const audio = await TazminAudio.openAudio(file), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
+  const audio = await TazminAudio.openAudio(file, reopen), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
   const visits = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
   const takes = Math.max(1, Math.ceil((audio.length - begin) / HOP / TAKE_FRAMES));
   while (begin < audio.length) {
@@ -214,9 +240,9 @@ async function timeFile(file, surah, o, onStep) {
   const spoken = sp.words.map((w) => Object.assign({}, words[w.word], { start: ms(w.start), end: ms(w.end), back: w.back }));
   const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
   onStep("بصمة الملف (SHA-256)…", 1);
-  const sha = await TazminAudio.sha256(file);
+  const sha = await TazminAudio.sha256(file, null, reopen);
   const doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
-  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js", location.href).href, onStep, stop: () => cancelled });
+  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=2", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }
 
@@ -253,7 +279,8 @@ async function pick() {
   if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
   const out = await outDir(false);
   if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) { q.state = "had"; q.note = "مزمّنة من قبل"; }
-  paintQueue(); $("#start").hidden = !queue.length;
+  paintQueue(); $("#start").hidden = !queue.length; paintEta();
+  (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
   say(queue.length ? "في المجلد " + AR(queue.length) + " ملفًا صوتيًا. اضغط «ابدأ تزمين المجلد»." : "لم أجد في المجلد ملفات صوتية.");
 }
 async function outDir(create) { try { return await dirHandle.getDirectoryHandle($("#outname").value.trim() || "alignments_tajweedformer", { create }); } catch (e) { return null; } }
@@ -261,11 +288,11 @@ async function exists(dir, name) { try { await dir.getFileHandle(name); return t
 const STATE = { wait: ["في الانتظار", ""], had: ["✓ مزمّنة من قبل", "st-done"], run: ["⏳ تُزمَّن الآن", "st-run"], done: ["✓ تمّت", "st-done"], err: ["✗ خطأ", "st-err"], skip: ["⤼ تُركت", ""] };
 function paintQueue() {
   const t = document.createElement("table");
-  t.innerHTML = "<thead><tr><th>الملف</th><th>السورة</th><th>الحال</th><th>ملاحظة</th><th></th></tr></thead>";
+  t.innerHTML = "<thead><tr><th>الملف</th><th>السورة</th><th>المدة</th><th>الحال</th><th>ملاحظة</th><th></th></tr></thead>";
   const tb = document.createElement("tbody");
   queue.forEach((q) => {
     const tr = document.createElement("tr"), [txt, cls] = STATE[q.state];
-    tr.innerHTML = `<td dir="ltr" style="text-align:right">${q.name}</td><td>${q.surah ? AR(q.surah) + " · " + META.surahs[q.surah].name : "؟ (لم أعرف رقمها من الاسم)"}</td><td class="${cls}">${txt}</td><td>${q.note || ""}</td><td></td>`;
+    tr.innerHTML = `<td dir="ltr" style="text-align:right">${q.name}</td><td>${q.surah ? AR(q.surah) + " · " + META.surahs[q.surah].name : "؟ (لم أعرف رقمها من الاسم)"}</td><td>${q.len ? hm(q.len) : ""}</td><td class="${cls}">${txt}</td><td>${q.note || ""}</td><td></td>`;
     if (q.state === "done" || q.state === "had") { const b = document.createElement("button"); b.textContent = "راجع"; b.onclick = () => review(q); tr.lastChild.append(b); }
     tb.append(tr);
   });
@@ -276,18 +303,21 @@ async function runQueue() {
   $("#start").disabled = true; $("#pausebtn").hidden = false; $("#cancel").hidden = false;
   let lock = null; try { lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the computer may sleep */ }
   const o = opts(), out = await outDir(true), todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && q.state !== "done");
-  let n = 0; prog("#total", 0);
+  let n = 0; prog("#total", 0); const run0 = performance.now(), ticker = setInterval(() => paintEta(run0), 5000); paintEta(run0);
   for (const q of todo) {
     if (cancelled) break;
     q.state = "run"; q.note = ""; paintQueue(); const t0 = performance.now();
     try {
       const file = await q.h.getFile();
-      const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); });
+      if (q.len == null) q.len = await lengthOf(file);
+      const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); q.part = o.review ? (/المراجعة/.test(t) ? SPEED.time / (SPEED.time + SPEED.review) + (p || 0) * SPEED.review / (SPEED.time + SPEED.review) : (p || 0) * SPEED.time / (SPEED.time + SPEED.review)) : p || 0; }, () => q.h.getFile());
+      ran.audio += doc.audio_duration || q.len || 0; ran.secs += (performance.now() - t0) / 1000;
       const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
       q.state = "done"; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
     } catch (e) { console.error(e); if (e.code === "cancelled") { q.state = "wait"; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
   }
+  clearInterval(ticker); paintEta();
   if (lock) lock.release().catch(() => {});
   busy = false; prog("#prog", null); $("#start").disabled = false; $("#pausebtn").hidden = true; $("#cancel").hidden = true;
   say(cancelled ? "أُلغي الطابور." : "انتهى المجلد: " + AR(queue.filter((q) => q.state === "done").length) + " سورة زُمّنت الآن. الملفات في مجلد «" + ($("#outname").value || "alignments_tajweedformer") + "».");
@@ -311,7 +341,10 @@ async function one() {
   const file = $("#file").files[0], surah = +$("#surah").value; if (!file) { say("اختر الملف أولًا."); return; }
   if (busy) return; busy = true; cancelled = false; $("#one").disabled = true; const t0 = performance.now();
   try {
-    const doc = await timeFile(file, surah, opts(), (t, p) => { say(t); prog("#prog", p); });
+    const len = await lengthOf(file), r = rate(), eta = () => { $("#eta").textContent = "⏱ مدة الملف " + hm(len) + "، ويستغرق نحو " + hm(len * r) + ($("#rv").checked ? " مع المراجعة" : "") + " · مضى " + hm((performance.now() - t0) / 1000) + "."; };
+    eta(); const ticker = setInterval(eta, 5000);
+    const doc = await timeFile(file, surah, opts(), (t, p) => { say(t); prog("#prog", p); }).finally(() => clearInterval(ticker));
+    ran.audio += len; ran.secs += (performance.now() - t0) / 1000;
     const name = outFile(surah), save = async (d) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: "application/json" })); a.download = name; a.click(); };
     await save(doc); window.__lastDoc = doc;
     say("تمّ في " + AR(Math.round((performance.now() - t0) / 1000)) + " ثانية، ونُزّل الملف " + name + ". راجعه أدناه، و«احفظ» ينزّل نسخة معدّلة.");
@@ -330,6 +363,7 @@ async function openForReview() {
 }
 $("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one; $("#openrev").onclick = openForReview;
 $("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };
+$("#rv").onchange = $("#skip").onchange = () => paintEta();
 $("#cancel").onclick = () => { if (confirm("يُلغى الطابور بعد المقطع الحالي. أتابع؟")) { cancelled = true; paused = false; } };
 boot().catch((e) => say("تعذّر تحميل بيانات المصحف من public/data: " + e.message));
 </script>

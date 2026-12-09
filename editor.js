@@ -2,7 +2,8 @@
    words. A mark is moved in its own row only; the other rows do not move with it. Two items of one row that touch share
    their mark and move together. Keys: Space play/pause, 1 2 3 the active row, M the active row's nearest mark to the
    playhead, [ and ] the selected item's start or end to the playhead, ← → the previous or next item of the active row,
-   ↑ ↓ the previous or next ayah, + − zoom, Ctrl+Z undo, Ctrl+S save. */
+   ↑ ↓ the previous or next ayah, + − zoom, 0 the whole file, Ctrl+Z undo, Ctrl+S save. The wheel over the wave zooms where
+   the pointer is (with Shift it scrolls); over the rows it scrolls (with Ctrl it zooms). */
 (function (root) {
   "use strict";
   const ROWS = [["ayahs", "الآيات"], ["groups", "الجمل"], ["words", "الكلمات"]];
@@ -14,7 +15,7 @@
   function open(host, o) {
     // o: { doc, file (the audio File), save: async (doc) => void, name, warn }
     host.innerHTML = "";
-    const S = { doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
+    const S = { gain: 1, doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
     S.orig = JSON.stringify(S.T);
     const audio = el("audio", { preload: "auto" }); audio.src = URL.createObjectURL(o.file);
     // the bar
@@ -71,6 +72,13 @@
     const items = (k) => S.T[k];
     const H = () => OVER + AXIS + WAVE + ROW * 3;
     const W = () => canvas.clientWidth;
+    // zoom on the wave itself: in, out, the whole file, and the wave's height (a quiet recording drawn taller)
+    const zLabel = el("span", { class: "ed-zl" }), gainBtn = el("button", { type: "button", title: "ارتفاع الموجة (لتظهر التلاوة الهادئة)" });
+    const zb = (text, title, fn) => el("button", { type: "button", title, onclick: (e) => { e.stopPropagation(); fn(); canvas.focus(); } }, text);
+    gainBtn.onclick = (e) => { e.stopPropagation(); S.gain = S.gain >= 8 ? 1 : S.gain * 2; draw(); canvas.focus(); };
+    const zbox = el("div", { class: "ed-zoom", role: "group", "aria-label": "تكبير الموجة وتصغيرها" },
+      zb("＋", "تكبير (+ أو العجلة فوق الموجة)", () => zoom(1.5)), zb("－", "تصغير (−)", () => zoom(1 / 1.5)), zb("⤢ الكل", "السورة كلها (0)", () => fitAll()), gainBtn, zLabel);
+    const after = canvas.nextSibling, wrap = el("div", { class: "ed-wrap" }, canvas, zbox); host.insertBefore(wrap, after);
     // time runs from right to left, as the ayah is read: the start of the window is at the right edge
     const x2t = (x) => S.t0 + (W() - x) / S.pps, t2x = (t) => W() - (t - S.t0) * S.pps;
     const rowY = (r) => OVER + AXIS + WAVE + r * ROW;
@@ -90,6 +98,7 @@
       const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * S.pps >= 70) || 600;
       ctx.fillStyle = mute; ctx.font = "11px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
       for (let t = Math.ceil(S.t0 / step) * step; t < x2t(0); t += step) { const x = t2x(t); ctx.fillRect(x, OVER, 1, 5); ctx.fillText(clock(t).replace(/\.00$/, ""), x + 3, OVER + 3); }
+      const span = w / S.pps; zLabel.textContent = "يظهر " + (span >= 60 ? AR(Math.floor(span / 60)) + " د " + AR(Math.round(span % 60)) + " ث" : AR(span >= 10 ? Math.round(span) : span.toFixed(1)).replace(".", "٫") + " ث"); gainBtn.textContent = "↕ ×" + AR(S.gain);
       // the wave
       const y0 = OVER + AXIS, mid = y0 + WAVE / 2;
       ctx.fillStyle = soft; ctx.fillRect(0, y0, w, WAVE);
@@ -98,6 +107,7 @@
         for (let x = 0; x < w; x++) {
           const a = Math.floor(x2t(x + 1) / bin), b = Math.max(a + 1, Math.floor(x2t(x) / bin)); let lo = 0, hi = 0;
           for (let k = a; k < Math.min(b, P.max.length); k++) { if (P.min[k] < lo) lo = P.min[k]; if (P.max[k] > hi) hi = P.max[k]; }
+          hi = Math.min(1, hi * S.gain); lo = Math.max(-1, lo * S.gain);
           ctx.fillRect(x, mid - hi * (WAVE / 2 - 4), 1, Math.max(1, (hi - lo) * (WAVE / 2 - 4)));
         }
       }
@@ -187,9 +197,11 @@
     });
     canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault(); const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
-      if (ev.ctrlKey) zoom(ev.deltaY < 0 ? 1.25 : 0.8, x2t(x)); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
+      const onWave = ev.clientY - r.top < rowY(0);   // over the overview, the axis and the wave the wheel zooms; over the rows it scrolls
+      if (!ev.shiftKey && (ev.ctrlKey || (onWave && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)))) zoom(ev.deltaY < 0 ? 1.25 : 0.8, x2t(x)); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
     }, { passive: false });
 
+    function fitAll() { S.pps = W() / Math.max(1, S.dur); S.t0 = 0; draw(); }
     function zoom(f, at) { const c = at == null ? audio.currentTime : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - (W() - x) / S.pps; draw(); }
     function seek(t) { audio.currentTime = Math.max(0, Math.min(S.dur, t)); S.stopAt = null; show(audio.currentTime); draw(); }
     function show(t) { const span = W() / S.pps; if (t < S.t0 || t > S.t0 + span) S.t0 = t - span * 0.2; }
@@ -285,7 +297,7 @@
       else if (k === "[") setEdge("start"); else if (k === "]") setEdge("end");
       else if (k === "ArrowLeft") { ev.preventDefault(); step(1); } else if (k === "ArrowRight") { ev.preventDefault(); step(-1); }   // in Arabic the next item is to the left of the reader's eye on the bar, but later in time: ← goes forward
       else if (k === "ArrowDown") { ev.preventDefault(); stepAyah(1); } else if (k === "ArrowUp") { ev.preventDefault(); stepAyah(-1); }
-      else if (k === "+" || k === "=") zoom(1.5); else if (k === "-") zoom(1 / 1.5);
+      else if (k === "+" || k === "=") zoom(1.5); else if (k === "-") zoom(1 / 1.5); else if (k === "0") fitAll();
       else if ((ev.ctrlKey || ev.metaKey) && (k === "z" || k === "Z")) { ev.preventDefault(); undo(); }
       else if ((ev.ctrlKey || ev.metaKey) && (k === "s" || k === "S")) { ev.preventDefault(); save(); }
     };
