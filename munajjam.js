@@ -1,0 +1,86 @@
+/* The timing file in the shape Munajjam writes (format_version 2, Marqoom Terminology v0.1 + Audio Data v0.1, as in its
+   files of December 2026), and the three tiers the review screen edits: the ayat, the breath groups (sentences) and the
+   words, each kept apart. Times in the file are seconds from the start of the audio file, to the millisecond.
+   Words are the spoken segments in time order: a word read again after a stop is listed again, with is_repetition, and a
+   sentence that begins by going back says so (is_repetition), where it begins (starts_at) and which words it repeats. */
+(function (root) {
+  "use strict";
+  const s3 = (ms) => (ms == null ? null : Math.round(ms) / 1000);
+  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true. word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (tools/tazmin).";
+
+  /* build({ surah, surahName, reciter, reciterCode, audioFile, sha256, spoken, pauseMs, notTimed })
+     spoken: [{ id, ayah, index, text, start, end (ms), back }] in time order (ayah 0 is the basmala); back: the reading went
+     back to begin this word. notTimed: words the alignment did not reach. */
+  function build(o) {
+    const seen = new Set(), sp = o.spoken.map((w) => { const r = Object.assign({}, w, { rep: seen.has(w.id) }); seen.add(w.id); return r; });
+    const wordOf = (w) => ({ word: w.text, start: s3(w.start), end: s3(w.end), ayah_number: w.ayah, confidence: null, word_index: w.index, is_repetition: w.rep });
+    const real = sp.filter((w) => w.ayah > 0), bas = sp.filter((w) => w.ayah === 0);
+    const byAyah = new Map();
+    real.forEach((w) => { if (!byAyah.has(w.ayah)) byAyah.set(w.ayah, []); byAyah.get(w.ayah).push(w); });
+    const ayahs = [...byAyah.keys()].sort((a, b) => a - b).map((n) => {
+      const ws = byAyah.get(n), firstRead = ws.filter((w) => !w.rep);
+      return { ayah_number: n, start: s3(Math.min(...ws.map((w) => w.start))), end: s3(Math.max(...ws.map((w) => w.end))),
+        text: firstRead.map((w) => w.text).join(" "), similarity: null, words: ws.map(wordOf) };
+    });
+    // sentences: a new one after every pause of at least pauseMs, and wherever the reading went back
+    const groups = []; let g = null, prev = null;
+    real.forEach((w) => { if (!g || w.back || w.start - prev.end >= o.pauseMs) groups.push((g = [])); g.push(w); prev = w; });
+    const ref = (w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.text });
+    return {
+      riwayah: "hafs_an_asim", ayah_numbering_system: "kufi", time_unit: "second", time_origin: "start_of_audio_file",
+      made_by: "tazmin", method: "tool", word_segmentation: WORD_SEGMENTATION, format_version: 2,
+      surah_number: o.surah, audio_sha256: o.sha256 || null, audio_file: o.audioFile, reciter_code: o.reciterCode || null,
+      total_ayahs: ayahs.length, total_breath_groups: groups.length,
+      ayahs,
+      breath_groups: groups.map((ws, i) => ({ group_index: i + 1, start_time: s3(ws[0].start), end_time: s3(ws[ws.length - 1].end), duration: s3(ws[ws.length - 1].end - ws[0].start),
+        text: ws.map((w) => w.text).join(" "), similarity: null, words: ws.map(wordOf), ayah_numbers: [...new Set(ws.map((w) => w.ayah))],
+        is_repetition: !!ws[0].back, starts_at: ref(ws[0]), repeated_words: ws.filter((w) => w.rep).map(ref) })),
+      surah_name: o.surahName, reciter: o.reciter,
+      basmala: bas.length ? { start: s3(bas[0].start), end: s3(bas[bas.length - 1].end), words: bas.map(wordOf) } : null,
+      total_repetitions: groups.filter((ws) => ws[0].back).length,
+      not_timed: (o.notTimed || []).map(ref),
+      min_pause: s3(o.pauseMs),
+    };
+  }
+
+  /* toTiers(doc): the three tiers of any format_version 2 file (Munajjam's own too), times in seconds, each in time order. */
+  function toTiers(doc) {
+    const ok = (x) => x.start != null && x.end != null;
+    const ayahs = doc.ayahs.filter(ok).map((a) => ({ start: a.start, end: a.end, label: String(a.ayah_number), ayah: a.ayah_number }));
+    if (doc.basmala && doc.basmala.start != null) ayahs.unshift({ start: doc.basmala.start, end: doc.basmala.end, label: "بسملة", ayah: 0 });
+    const groups = (doc.breath_groups || []).filter((g) => g.start_time != null).map((g) => ({ start: g.start_time, end: g.end_time, label: g.text, ayahs: g.ayah_numbers, rep: !!g.is_repetition, at: g.starts_at || null }));
+    const words = [];
+    if (doc.basmala && doc.basmala.words) doc.basmala.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: 0, index: w.word_index, rep: !!w.is_repetition }));
+    doc.ayahs.forEach((a) => a.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: a.ayah_number, index: w.word_index, rep: !!w.is_repetition })));
+    const byStart = (x, y) => x.start - y.start;
+    return { ayahs: ayahs.sort(byStart), groups: groups.sort(byStart), words: words.sort(byStart) };
+  }
+
+  /* fromTiers(doc, tiers): the file again with the edited times. The ayat take their own tier's times, the words theirs and
+     the sentences theirs; a sentence's words are the words whose middle falls inside it, cut to its bounds, as Munajjam does. */
+  function fromTiers(doc, T) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000;
+    const ay = new Map(T.ayahs.map((a) => [a.ayah, a]));
+    out.ayahs.forEach((a) => { const t = ay.get(a.ayah_number); if (t) { a.start = r(t.start); a.end = r(t.end); } });
+    if (out.basmala && ay.has(0)) { out.basmala.start = r(ay.get(0).start); out.basmala.end = r(ay.get(0).end); }
+    const list = T.words.map((w) => Object.assign({}, w)).sort((x, y) => x.start - y.start);
+    const place = (w, ayah) => { const t = list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word); if (t) { t.used = true; w.start = r(t.start); w.end = r(t.end); } };
+    if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => place(w, 0));
+    out.ayahs.forEach((a) => a.words.forEach((w) => place(w, a.ayah_number)));
+    const flat = []; out.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((x, y) => x.start - y.start);
+    const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+    out.breath_groups = T.groups.map((g, i) => {
+      const ws = flat.filter((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end).map((w) => Object.assign({}, w, { start: r(Math.max(w.start, g.start)), end: r(Math.min(w.end, g.end)) }));
+      return { group_index: i + 1, start_time: r(g.start), end_time: r(g.end), duration: r(g.end - g.start), text: ws.length ? ws.map((w) => w.word).join(" ") : g.label, similarity: null, words: ws,
+        ayah_numbers: ws.length ? [...new Set(ws.map((w) => w.ayah_number))] : g.ayahs || [], is_repetition: ws.length ? !!ws[0].is_repetition : !!g.rep,
+        starts_at: ws.length ? ref(ws[0]) : g.at, repeated_words: ws.filter((w) => w.is_repetition).map(ref) };
+    });
+    out.total_breath_groups = out.breath_groups.length;
+    out.total_repetitions = out.breath_groups.filter((g) => g.is_repetition).length;
+    out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
+    return out;
+  }
+
+  const api = { build, toTiers, fromTiers };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
+})(typeof self !== "undefined" ? self : this);

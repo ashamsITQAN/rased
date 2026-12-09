@@ -1,0 +1,270 @@
+/* The review screen: the waveform, and under it three rows kept apart — the ayat, the sentences (breath groups) and the
+   words. A mark is moved in its own row only; the other rows do not move with it. Two items of one row that touch share
+   their mark and move together. Keys: Space play/pause, 1 2 3 the active row, M the active row's nearest mark to the
+   playhead, [ and ] the selected item's start or end to the playhead, ← → the previous or next item of the active row,
+   ↑ ↓ the previous or next ayah, + − zoom, Ctrl+Z undo, Ctrl+S save. */
+(function (root) {
+  "use strict";
+  const ROWS = [["ayahs", "الآيات"], ["groups", "الجمل"], ["words", "الكلمات"]];
+  const OVER = 26, AXIS = 18, WAVE = 130, ROW = 46, MIN = 0.02, HIT = 6;
+  const AR = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
+  const clock = (s) => { if (s == null || !isFinite(s)) return "—"; const m = Math.floor(s / 60); return m + ":" + (s - m * 60).toFixed(2).padStart(5, "0"); };
+  const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => { if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else e.setAttribute(k, v); }); kids.forEach((k) => e.append(k)); return e; };
+
+  function open(host, o) {
+    // o: { doc, file (the audio File), save: async (doc) => void, name, warn }
+    host.innerHTML = "";
+    const S = { doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
+    S.orig = JSON.stringify(S.T);
+    const audio = el("audio", { preload: "auto" }); audio.src = URL.createObjectURL(o.file);
+    // the bar
+    const status = el("span", { class: "ed-dirty", role: "status" }, "");
+    const time = el("span", { class: "ed-time" }, "0:00.00");
+    const speed = el("select", { "aria-label": "سرعة التشغيل" }, ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => { const op = el("option", { value: v }, "×" + AR(v)); if (v === 1) op.selected = true; return op; }));
+    speed.onchange = () => { audio.playbackRate = +speed.value; };
+    const playBtn = el("button", { class: "main", title: "تشغيل / إيقاف (المسافة)" }, "▶ تشغيل");
+    const btn = (t, title, f) => el("button", { title, onclick: f }, t);
+    const follow = el("input", { type: "checkbox", checked: "" }); follow.onchange = () => { S.follow = follow.checked; };
+    const loop = el("input", { type: "checkbox" }); loop.onchange = () => { S.loop = loop.checked; };
+    const bar = el("div", { class: "ed-bar" },
+      btn("⏮ الآية السابقة", "الآية السابقة (↑)", () => stepAyah(-1)), btn("−٢ ث", "رجوع ثانيتين", () => seek(audio.currentTime - 2)),
+      playBtn, btn("+٢ ث", "تقدّم ثانيتين", () => seek(audio.currentTime + 2)), btn("الآية التالية ⏭", "الآية التالية (↓)", () => stepAyah(1)),
+      speed, el("label", { class: "ed-chk" }, loop, " كرّر المقطع"), el("label", { class: "ed-chk" }, follow, " تتبّع المؤشر"),
+      btn("＋ تكبير", "تكبير (+)", () => zoom(1.5)), btn("－ تصغير", "تصغير (−)", () => zoom(1 / 1.5)), time);
+    playBtn.onclick = () => toggle();
+    const rowsBar = el("div", { class: "ed-rows", role: "radiogroup", "aria-label": "الصف النشط" });
+    const rowBtns = ROWS.map(([k, name], i) => { const b = el("button", { role: "radio", title: "اختر الصف (" + AR(i + 1) + ")", onclick: () => setActive(k) }, name); rowsBar.append(b); return [k, b]; });
+    const tools = el("div", { class: "ed-tools" },
+      btn("M  انقل أقرب علامة إلى المؤشر", "M", () => moveNearest()), btn("[  البداية عند المؤشر", "[", () => setEdge("start")), btn("]  النهاية عند المؤشر", "]", () => setEdge("end")),
+      btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
+      btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(); S.T = JSON.parse(S.orig); S.sel = null; mark(); } }),
+      btn("💾 احفظ", "Ctrl+S", () => save()));
+    const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
+    const detail = el("div", { class: "ed-detail" });
+    const list = el("div", { class: "ed-list", "aria-label": "قائمة الآيات" });
+    const head = el("div", { class: "ed-head" }, el("strong", {}, (o.title || "") + " — ", el("bdi", {}, o.file.name)), status);
+    host.append(head);
+    (o.warn || []).forEach((t) => host.append(el("div", { class: "warn" }, t)));
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, list, audio);
+    const ctx = canvas.getContext("2d");
+
+    // peaks for the waveform
+    const loading = el("div", { class: "ed-load" }, "جارٍ رسم موجة الصوت…"); host.insertBefore(loading, canvas);
+    TazminAudio.openAudio(o.file).then((a) => { S.dur = a.duration; return a.peaks((p) => { loading.textContent = "جارٍ رسم موجة الصوت… " + AR(Math.round(p * 100)) + "٪"; }); })
+      .then((p) => { S.peaks = p; loading.remove(); draw(); }).catch((e) => { loading.textContent = "تعذّر رسم الموجة: " + e.message; });
+    audio.addEventListener("loadedmetadata", () => { if (!S.peaks) S.dur = audio.duration; draw(); });
+
+    const items = (k) => S.T[k];
+    const H = () => OVER + AXIS + WAVE + ROW * 3;
+    const W = () => canvas.clientWidth;
+    // time runs from right to left, as the ayah is read: the start of the window is at the right edge
+    const x2t = (x) => S.t0 + (W() - x) / S.pps, t2x = (t) => W() - (t - S.t0) * S.pps;
+    const rowY = (r) => OVER + AXIS + WAVE + r * ROW;
+    const css = (n) => getComputedStyle(host).getPropertyValue(n).trim();
+
+    function resize() { const d = devicePixelRatio || 1; canvas.width = Math.round(W() * d); canvas.height = Math.round(H() * d); canvas.style.height = H() + "px"; ctx.setTransform(d, 0, 0, d, 0, 0); draw(); }
+    function clampView() { const span = W() / S.pps; S.t0 = Math.max(0, Math.min(S.t0, Math.max(0, S.dur - span))); }
+    function draw() {
+      const w = W(); if (!w) return;
+      const ink = css("--ink") || "#222", mute = css("--mute") || "#777", line = css("--line") || "#ccc", g = css("--g") || "#0d6858", gold = css("--gold") || "#a17a22", card = css("--card") || "#fff", soft = css("--soft") || "#eef";
+      clampView(); ctx.clearRect(0, 0, w, H()); ctx.fillStyle = card; ctx.fillRect(0, 0, w, H());
+      // the whole file, and the window shown
+      ctx.fillStyle = soft; ctx.fillRect(0, 0, w, OVER - 4);
+      if (S.peaks) { const P = S.peaks, n = P.max.length, per = n / w; ctx.fillStyle = mute; for (let x = 0; x < w; x++) { let m = 0; const xx = w - 1 - x; for (let k = Math.floor(xx * per); k < Math.min(n, Math.floor((xx + 1) * per)); k += Math.max(1, Math.floor(per / 64))) m = Math.max(m, P.max[k], -P.min[k]); const h = Math.max(1, m * (OVER - 8)); ctx.fillRect(x, (OVER - 4 - h) / 2, 1, h); } }
+      const vw = Math.max(3, ((w / S.pps) / S.dur) * w), vx = w - (S.t0 / S.dur) * w - vw; ctx.strokeStyle = gold; ctx.lineWidth = 2; ctx.strokeRect(vx, 1, vw, OVER - 6);
+      // time axis
+      const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * S.pps >= 70) || 600;
+      ctx.fillStyle = mute; ctx.font = "11px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      for (let t = Math.ceil(S.t0 / step) * step; t < x2t(0); t += step) { const x = t2x(t); ctx.fillRect(x, OVER, 1, 5); ctx.fillText(clock(t).replace(/\.00$/, ""), x + 3, OVER + 3); }
+      // the wave
+      const y0 = OVER + AXIS, mid = y0 + WAVE / 2;
+      ctx.fillStyle = soft; ctx.fillRect(0, y0, w, WAVE);
+      if (S.peaks) {
+        const P = S.peaks, bin = P.ms / 1000; ctx.fillStyle = g;
+        for (let x = 0; x < w; x++) {
+          const a = Math.floor(x2t(x + 1) / bin), b = Math.max(a + 1, Math.floor(x2t(x) / bin)); let lo = 0, hi = 0;
+          for (let k = a; k < Math.min(b, P.max.length); k++) { if (P.min[k] < lo) lo = P.min[k]; if (P.max[k] > hi) hi = P.max[k]; }
+          ctx.fillRect(x, mid - hi * (WAVE / 2 - 4), 1, Math.max(1, (hi - lo) * (WAVE / 2 - 4)));
+        }
+      }
+      // the active row's marks over the wave only (the other rows' marks are not drawn there)
+      ctx.strokeStyle = gold; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      items(S.active).forEach((it) => [it.start, it.end].forEach((t) => { const x = t2x(t); if (x >= 0 && x <= w) { ctx.beginPath(); ctx.moveTo(x + 0.5, y0); ctx.lineTo(x + 0.5, y0 + WAVE); ctx.stroke(); } }));
+      ctx.setLineDash([]);
+      // the three rows
+      const now = audio.currentTime;
+      ROWS.forEach(([k, name], r) => {
+        const y = rowY(r), act = k === S.active;
+        ctx.fillStyle = act ? soft : card; ctx.fillRect(0, y, w, ROW); ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.strokeRect(0.5, y + 0.5, w - 1, ROW - 1);
+        items(k).forEach((it, i) => {
+          const x1 = t2x(it.end), x2 = t2x(it.start); if (x2 < 0 || x1 > w) return;
+          const sel = S.sel && S.sel.k === k && S.sel.i === i, cur = now >= it.start && now < it.end;
+          ctx.fillStyle = i % 2 ? card : soft; ctx.fillRect(x1, y + 4, x2 - x1, ROW - 8);
+          ctx.strokeStyle = sel ? gold : act ? g : line; ctx.lineWidth = sel ? 3 : 1; ctx.strokeRect(x1 + 0.5, y + 4.5, Math.max(1, x2 - x1 - 1), ROW - 9);
+          ctx.fillStyle = act ? g : mute; ctx.fillRect(x1, y + 2, 2, ROW - 4); ctx.fillRect(x2 - 2, y + 2, 2, ROW - 4);
+          if (x2 - x1 > 14) {
+            ctx.save(); ctx.beginPath(); ctx.rect(x1 + 3, y, x2 - x1 - 6, ROW); ctx.clip();
+            ctx.fillStyle = ink; ctx.font = (cur ? "bold " : "") + "15px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
+            const lab = k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ " : "") + it.label;   // ↺: read again after going back
+            ctx.fillText((cur ? "▸ " : "") + lab, (Math.max(x1, 0) + Math.min(x2, w)) / 2, y + ROW / 2); ctx.restore();
+            if (cur) { ctx.fillStyle = ink; ctx.fillRect(x1 + 3, y + ROW - 8, x2 - x1 - 6, 2); }
+          }
+        });
+        // the row's name, at the right
+        ctx.font = "bold 12px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.direction = "rtl";
+        const tag = (act ? "● " : "") + name + " (" + AR(r + 1) + ")"; const tw = ctx.measureText(tag).width + 10;
+        ctx.fillStyle = card; ctx.fillRect(2, y + 1, tw, 16); ctx.fillStyle = act ? g : mute; ctx.fillText(tag, tw - 3, y + 3);
+      });
+      // the playhead
+      const px = t2x(now); if (px >= 0 && px <= w) { ctx.fillStyle = ink; ctx.fillRect(px - 1, OVER, 2, H() - OVER); ctx.beginPath(); ctx.moveTo(px - 6, OVER); ctx.lineTo(px + 6, OVER); ctx.lineTo(px, OVER + 8); ctx.fill(); }
+      time.textContent = clock(now) + " / " + clock(S.dur);
+    }
+
+    // where the pointer is
+    function hit(x, y) {
+      if (y < OVER) return { zone: "over" };
+      const r = Math.floor((y - rowY(0)) / ROW);
+      if (y < rowY(0) || r > 2) return { zone: "wave" };
+      const k = ROWS[r][0], list = items(k); let best = null;
+      list.forEach((it, i) => ["start", "end"].forEach((e) => { const d = Math.abs(t2x(it[e]) - x); if (d <= HIT && (!best || d < best.d)) best = { d, i, e }; }));
+      const t = x2t(x), inside = list.findIndex((it) => t >= it.start && t < it.end);
+      return { zone: "row", k, edge: best, inside };
+    }
+    function edgeMove(k, i, e, t) {   // move one mark of one row, with the item it touches in that row, never past its neighbours
+      const L = items(k), it = L[i];
+      if (e === "start") {
+        const p = L[i - 1], linked = p && Math.abs(p.end - it.start) < 0.0015;
+        const lo = linked ? p.start + MIN : p ? p.end : 0, hi = it.end - MIN;
+        t = Math.max(lo, Math.min(hi, t)); it.start = t; if (linked) p.end = t;
+      } else {
+        const n = L[i + 1], linked = n && Math.abs(n.start - it.end) < 0.0015;
+        const lo = it.start + MIN, hi = linked ? n.end - MIN : n ? n.start : S.dur;
+        t = Math.max(lo, Math.min(hi, t)); it.end = t; if (linked) n.start = t;
+      }
+    }
+    canvas.addEventListener("mousemove", (ev) => {
+      const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (S.drag) {
+        if (S.drag.zone === "over") { S.t0 = (1 - x / W()) * S.dur - W() / S.pps / 2; draw(); return; }
+        if (S.drag.edge) { if (!S.drag.moved) push(); S.drag.moved = true; edgeMove(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x)); mark(false); draw(); }
+        else if (Math.abs(x - S.drag.x) > 3) { S.drag.moved = true; S.t0 = S.drag.t0 + (x - S.drag.x) / S.pps; draw(); }
+        return;
+      }
+      const h = hit(x, y); canvas.style.cursor = h.zone === "row" && h.edge ? "col-resize" : h.zone === "row" ? "pointer" : h.zone === "over" ? "pointer" : "text";
+    });
+    canvas.addEventListener("mousedown", (ev) => {
+      const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, h = hit(x, y);
+      S.drag = Object.assign({ x, t0: S.t0, moved: false }, h);
+      if (h.zone === "over") { S.t0 = (1 - x / W()) * S.dur - W() / S.pps / 2; draw(); }
+      canvas.focus(); ev.preventDefault();
+    });
+    window.addEventListener("mouseup", (ev) => {
+      const d = S.drag; S.drag = null; if (!d) return;
+      const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
+      if (d.moved) { if (d.edge) { S.sel = { k: d.k, i: d.edge.i }; setActive(d.k); paintDetail(); } return; }
+      if (d.zone === "wave") seek(x2t(x));
+      else if (d.zone === "row") { setActive(d.k); if (d.inside >= 0) { S.sel = { k: d.k, i: d.inside }; paintDetail(); playItem(); } else seek(x2t(x)); }
+    });
+    canvas.addEventListener("wheel", (ev) => {
+      ev.preventDefault(); const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
+      if (ev.ctrlKey) zoom(ev.deltaY < 0 ? 1.25 : 0.8, x2t(x)); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
+    }, { passive: false });
+
+    function zoom(f, at) { const c = at == null ? audio.currentTime : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - (W() - x) / S.pps; draw(); }
+    function seek(t) { audio.currentTime = Math.max(0, Math.min(S.dur, t)); S.stopAt = null; show(audio.currentTime); draw(); }
+    function show(t) { const span = W() / S.pps; if (t < S.t0 || t > S.t0 + span) S.t0 = t - span * 0.2; }
+    function toggle() { if (audio.paused) { S.stopAt = null; audio.play(); } else audio.pause(); }
+    function playItem() { const it = S.sel && items(S.sel.k)[S.sel.i]; if (!it) return; audio.currentTime = it.start; S.stopAt = it.end; S.segStart = it.start; show(it.start); audio.play(); draw(); }
+    function setActive(k) { S.active = k; rowBtns.forEach(([kk, b]) => { b.setAttribute("aria-checked", kk === k); b.textContent = (kk === k ? "● " : "") + ROWS.find((x) => x[0] === kk)[1]; }); draw(); }
+    function step(dir) {
+      const L = items(S.active), t = audio.currentTime; let i;
+      if (S.sel && S.sel.k === S.active) i = S.sel.i + dir; else { i = L.findIndex((it) => it.end > t); if (dir < 0) i -= 1; }
+      i = Math.max(0, Math.min(L.length - 1, i)); S.sel = { k: S.active, i }; paintDetail(); playItem();
+    }
+    function stepAyah(dir) {
+      const L = items("ayahs"), t = audio.currentTime; let i;
+      if (S.sel && S.sel.k === "ayahs") i = S.sel.i + dir; else { i = L.findIndex((it) => it.end > t + 0.01); if (i < 0) i = L.length - 1; if (dir < 0) i -= 1; else if (L[i] && L[i].start <= t) i += 1; }
+      i = Math.max(0, Math.min(L.length - 1, i)); S.sel = { k: "ayahs", i }; paintDetail(); seek(L[i].start); paintList();
+    }
+    function moveNearest() {
+      const L = items(S.active), t = audio.currentTime; let best = null;
+      L.forEach((it, i) => ["start", "end"].forEach((e) => { const d = Math.abs(it[e] - t); if (!best || d < best.d) best = { d, i, e }; }));
+      if (!best) return; push(); edgeMove(S.active, best.i, best.e, t); S.sel = { k: S.active, i: best.i }; mark(); paintDetail();
+    }
+    function setEdge(e) { if (!S.sel) return; push(); edgeMove(S.sel.k, S.sel.i, e, audio.currentTime); mark(); paintDetail(); }
+    function splitGroup() {
+      const L = items("groups"), t = audio.currentTime, i = L.findIndex((g) => t > g.start + MIN && t < g.end - MIN); if (i < 0) return;
+      push(); const g = L[i], b = Object.assign({}, g, { start: t, label: "…" }); g.end = t; L.splice(i + 1, 0, b); relabel(); S.sel = { k: "groups", i }; setActive("groups"); mark(); paintDetail();
+    }
+    function mergeGroup() {
+      const L = items("groups"); if (!S.sel || S.sel.k !== "groups" || S.sel.i >= L.length - 1) return;
+      push(); const a = L[S.sel.i], b = L[S.sel.i + 1]; a.end = b.end; L.splice(S.sel.i + 1, 1); relabel(); mark(); paintDetail();
+    }
+    function relabel() {   // a sentence's label: the words inside it
+      const ws = items("words"); items("groups").forEach((g) => { const in_ = ws.filter((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end); if (in_.length) { g.label = in_.map((w) => w.label).join(" "); g.ayahs = [...new Set(in_.map((w) => w.ayah))].filter((a) => a > 0); } });
+    }
+    function push() { S.undo.push(JSON.stringify(S.T)); if (S.undo.length > 200) S.undo.shift(); }
+    function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x); S.sel = null; mark(); paintDetail(); }
+    function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
+    async function save() {
+      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
+      catch (e) { status.textContent = "✗ لم يُحفظ: " + e.message; }
+    }
+
+    function paintDetail() {
+      detail.innerHTML = ""; if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا.")); return; }
+      const it = items(S.sel.k)[S.sel.i]; if (!it) return;
+      const name = ROWS.find((r) => r[0] === S.sel.k)[1], lab = S.sel.k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ إعادة: " : "") + it.label + (it.at && it.rep ? " (رجع إلى آية " + AR(it.at.ayah_number) + "، الكلمة " + AR(it.at.word_index) + ")" : "");
+      const num = (e) => { const inp = el("input", { type: "number", step: "0.01", value: it[e].toFixed(3), "aria-label": e === "start" ? "البداية بالثواني" : "النهاية بالثواني" }); inp.onchange = () => { push(); edgeMove(S.sel.k, S.sel.i, e, +inp.value); mark(); paintDetail(); }; return inp; };
+      detail.append(el("strong", {}, name + ": " + lab), el("label", {}, "البداية ", num("start")), el("label", {}, "النهاية ", num("end")),
+        el("span", { class: "hint" }, "المدة " + (it.end - it.start).toFixed(2) + " ث"),
+        btn("▶ استمع", "", () => playItem()), btn("السابق ◂", "←", () => { setActive(S.sel.k); step(-1); }), btn("▸ التالي", "→", () => { setActive(S.sel.k); step(1); }));
+    }
+    function paintList() {
+      const t = audio.currentTime; list.innerHTML = "";
+      items("ayahs").forEach((a, i) => {
+        const cur = t >= a.start && t < a.end, sel = S.sel && S.sel.k === "ayahs" && S.sel.i === i;
+        const words = items("words").filter((w) => w.ayah === a.ayah).slice(0, 6).map((w) => w.label).join(" ");
+        const b = el("button", { class: "ed-ay" + (cur ? " cur" : "") + (sel ? " sel" : ""), onclick: () => { S.sel = { k: "ayahs", i }; setActive("ayahs"); paintDetail(); playItem(); paintList(); } },
+          el("span", { class: "n" }, (cur ? "▶ " : sel ? "● " : "") + (a.ayah === 0 ? "البسملة" : AR(a.ayah))), el("span", { class: "tx" }, words), el("span", { class: "t" }, clock(a.start) + " – " + clock(a.end)));
+        list.append(b); if (cur && S.follow && !audio.paused) b.scrollIntoView({ block: "nearest" });
+      });
+    }
+    let lastAyah = -1;
+    function tick() {
+      if (!host.isConnected) return;
+      if (!audio.paused) {
+        const t = audio.currentTime;
+        if (S.stopAt != null && t >= S.stopAt) { if (S.loop && S.segStart != null) audio.currentTime = S.segStart; else { audio.pause(); S.stopAt = null; } }
+        if (S.follow && !S.drag) { const span = W() / S.pps; if (t > S.t0 + span * 0.85 || t < S.t0) S.t0 = t - span * 0.15; }
+        const ai = items("ayahs").findIndex((a) => t >= a.start && t < a.end); if (ai !== lastAyah) { lastAyah = ai; paintList(); }
+        draw();
+      }
+      requestAnimationFrame(tick);
+    }
+    audio.addEventListener("play", () => { playBtn.textContent = "⏸ إيقاف"; });
+    audio.addEventListener("pause", () => { playBtn.textContent = "▶ تشغيل"; draw(); });
+    const keys = (ev) => {
+      if (!host.isConnected) { document.removeEventListener("keydown", keys); return; }
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
+      const k = ev.key;
+      if (k === " ") { ev.preventDefault(); toggle(); }
+      else if (k === "1" || k === "2" || k === "3") setActive(ROWS[+k - 1][0]);
+      else if (k === "m" || k === "M" || k === "ن") moveNearest();
+      else if (k === "[") setEdge("start"); else if (k === "]") setEdge("end");
+      else if (k === "ArrowLeft") { ev.preventDefault(); step(1); } else if (k === "ArrowRight") { ev.preventDefault(); step(-1); }   // in Arabic the next item is to the left of the reader's eye on the bar, but later in time: ← goes forward
+      else if (k === "ArrowDown") { ev.preventDefault(); stepAyah(1); } else if (k === "ArrowUp") { ev.preventDefault(); stepAyah(-1); }
+      else if (k === "+" || k === "=") zoom(1.5); else if (k === "-") zoom(1 / 1.5);
+      else if ((ev.ctrlKey || ev.metaKey) && (k === "z" || k === "Z")) { ev.preventDefault(); undo(); }
+      else if ((ev.ctrlKey || ev.metaKey) && (k === "s" || k === "S")) { ev.preventDefault(); save(); }
+    };
+    document.addEventListener("keydown", keys);
+    window.addEventListener("beforeunload", (ev) => { if (S.dirty && host.isConnected) { ev.preventDefault(); ev.returnValue = ""; } });
+    new ResizeObserver(resize).observe(canvas);
+    setActive("words"); paintDetail(); paintList(); resize(); requestAnimationFrame(tick);
+    S.pps = 120;
+    return { state: S, audio, draw, isDirty: () => S.dirty };
+  }
+
+  root.TazminEditor = { open };
+})(typeof self !== "undefined" ? self : this);
