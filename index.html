@@ -222,6 +222,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   await ready();
   const audio = await TazminAudio.openAudio(file, reopen), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
   const visits = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
+  const levels = []; for (let i = 0; i < begin / 160; i++) levels.push(-120);   // the loudest sample of every 10 ms, in dB: where the reader is quiet
   const takes = Math.max(1, Math.ceil((audio.length - begin) / HOP / TAKE_FRAMES));
   while (begin < audio.length) {
     while (paused && !cancelled) await new Promise((r) => setTimeout(r, 300));
@@ -236,6 +237,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
       for (let j = 0; j + 5 <= E.length; j++) { const v = E[j] + E[j + 1] + E[j + 2] + E[j + 3] + E[j + 4]; if (v < bv) { bv = v; best = TAKE_FRAMES - SEARCH + j + 2; } }
       seg = win.subarray(0, best * HOP);
     }
+    for (let i = 0; i + 160 <= seg.length; i += 160) { let m = 0; for (let j = i; j < i + 160; j++) { const v = Math.abs(seg[j]); if (v > m) m = v; } levels.push(Math.max(-120, 20 * Math.log10(m + 1e-12))); }
     k += 1; onStep("المقطع " + AR(k) + " من نحو " + AR(takes) + ": النموذج يسمع…", Math.min(1, begin / audio.length));
     const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
     for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
@@ -253,7 +255,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file, null, reopen);
-  const doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
+  const doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
   if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=2", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }

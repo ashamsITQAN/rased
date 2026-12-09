@@ -68,7 +68,7 @@
     // peaks for the waveform
     const loading = el("div", { class: "ed-load" }, "جارٍ رسم موجة الصوت…"); host.insertBefore(loading, canvas);
     TazminAudio.openAudio(o.file).then((a) => { S.dur = a.duration; return a.peaks((p) => { loading.textContent = "جارٍ رسم موجة الصوت… " + AR(Math.round(p * 100)) + "٪"; }); })
-      .then((p) => { S.peaks = p; loading.remove(); draw(); }).catch((e) => { loading.textContent = "تعذّر رسم الموجة: " + e.message; });
+      .then((p) => { S.peaks = p; S.sil = Munajjam.silences(Munajjam.levelsOfPeaks(p)); loading.remove(); draw(); }).catch((e) => { loading.textContent = "تعذّر رسم الموجة: " + e.message; });
     audio.addEventListener("loadedmetadata", () => { if (!S.peaks) S.dur = audio.duration; draw(); });
 
     const items = (k) => S.T[k];
@@ -81,8 +81,8 @@
     const zbox = el("div", { class: "ed-zoom", role: "group", "aria-label": "تكبير الموجة وتصغيرها" },
       zb("＋", "تكبير (+ أو العجلة فوق الموجة)", () => zoom(1.5)), zb("－", "تصغير (−)", () => zoom(1 / 1.5)), zb("⤢ الكل", "السورة كلها (0)", () => fitAll()), gainBtn, zLabel);
     const after = canvas.nextSibling, wrap = el("div", { class: "ed-wrap" }, canvas, zbox); host.insertBefore(wrap, after);
-    // time runs from right to left, as the ayah is read: the start of the window is at the right edge
-    const x2t = (x) => S.t0 + (W() - x) / S.pps, t2x = (t) => W() - (t - S.t0) * S.pps;
+    // time runs left to right, as in audio programs (Ahmad, 9 Dec): the start of the window is at the left edge
+    const x2t = (x) => S.t0 + x / S.pps, t2x = (t) => (t - S.t0) * S.pps;   // time runs left to right, as in audio programs (Ahmad)
     const rowY = (r) => OVER + AXIS + WAVE + r * ROW;
     const css = (n) => getComputedStyle(host).getPropertyValue(n).trim();
 
@@ -94,12 +94,12 @@
       clampView(); ctx.clearRect(0, 0, w, H()); ctx.fillStyle = card; ctx.fillRect(0, 0, w, H());
       // the whole file, and the window shown
       ctx.fillStyle = soft; ctx.fillRect(0, 0, w, OVER - 4);
-      if (S.peaks) { const P = S.peaks, n = P.max.length, per = n / w; ctx.fillStyle = mute; for (let x = 0; x < w; x++) { let m = 0; const xx = w - 1 - x; for (let k = Math.floor(xx * per); k < Math.min(n, Math.floor((xx + 1) * per)); k += Math.max(1, Math.floor(per / 64))) m = Math.max(m, P.max[k], -P.min[k]); const h = Math.max(1, m * (OVER - 8)); ctx.fillRect(x, (OVER - 4 - h) / 2, 1, h); } }
-      const vw = Math.max(3, ((w / S.pps) / S.dur) * w), vx = w - (S.t0 / S.dur) * w - vw; ctx.strokeStyle = gold; ctx.lineWidth = 2; ctx.strokeRect(vx, 1, vw, OVER - 6);
+      if (S.peaks) { const P = S.peaks, n = P.max.length, per = n / w; ctx.fillStyle = mute; for (let x = 0; x < w; x++) { let m = 0; const xx = x; for (let k = Math.floor(xx * per); k < Math.min(n, Math.floor((xx + 1) * per)); k += Math.max(1, Math.floor(per / 64))) m = Math.max(m, P.max[k], -P.min[k]); const h = Math.max(1, m * (OVER - 8)); ctx.fillRect(x, (OVER - 4 - h) / 2, 1, h); } }
+      const vw = Math.max(3, ((w / S.pps) / S.dur) * w), vx = (S.t0 / S.dur) * w; ctx.strokeStyle = gold; ctx.lineWidth = 2; ctx.strokeRect(vx, 1, vw, OVER - 6);
       // time axis
       const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * S.pps >= 70) || 600;
       ctx.fillStyle = mute; ctx.font = "11px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      for (let t = Math.ceil(S.t0 / step) * step; t < x2t(0); t += step) { const x = t2x(t); ctx.fillRect(x, OVER, 1, 5); ctx.fillText(clock(t).replace(/\.00$/, ""), x + 3, OVER + 3); }
+      for (let t = Math.ceil(S.t0 / step) * step; t < x2t(w); t += step) { const x = t2x(t); ctx.fillRect(x, OVER, 1, 5); ctx.fillText(clock(t).replace(/\.00$/, ""), x + 3, OVER + 3); }
       const span = w / S.pps; zLabel.textContent = "يظهر " + (span >= 60 ? AR(Math.floor(span / 60)) + " د " + AR(Math.round(span % 60)) + " ث" : AR(span >= 10 ? Math.round(span) : span.toFixed(1)).replace(".", "٫") + " ث"); gainBtn.textContent = "↕ ×" + AR(S.gain);
       // the wave
       const y0 = OVER + AXIS, mid = y0 + WAVE / 2;
@@ -107,7 +107,7 @@
       if (S.peaks) {
         const P = S.peaks, bin = P.ms / 1000; ctx.fillStyle = g;
         for (let x = 0; x < w; x++) {
-          const a = Math.floor(x2t(x + 1) / bin), b = Math.max(a + 1, Math.floor(x2t(x) / bin)); let lo = 0, hi = 0;
+          const a = Math.floor(x2t(x) / bin), b = Math.max(a + 1, Math.floor(x2t(x + 1) / bin)); let lo = 0, hi = 0;
           for (let k = a; k < Math.min(b, P.max.length); k++) { if (P.min[k] < lo) lo = P.min[k]; if (P.max[k] > hi) hi = P.max[k]; }
           hi = Math.min(1, hi * S.gain); lo = Math.max(-1, lo * S.gain);
           ctx.fillRect(x, mid - hi * (WAVE / 2 - 4), 1, Math.max(1, (hi - lo) * (WAVE / 2 - 4)));
@@ -123,7 +123,7 @@
         const y = rowY(r), act = k === S.active;
         ctx.fillStyle = act ? soft : card; ctx.fillRect(0, y, w, ROW); ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.strokeRect(0.5, y + 0.5, w - 1, ROW - 1);
         items(k).forEach((it, i) => {
-          const x1 = t2x(it.end), x2 = t2x(it.start); if (x2 < 0 || x1 > w) return;
+          const x1 = t2x(it.start), x2 = t2x(it.end); if (x2 < 0 || x1 > w) return;
           const sel = S.sel && S.sel.k === k && S.sel.i === i, cur = now >= it.start && now < it.end;
           ctx.fillStyle = i % 2 ? card : soft; ctx.fillRect(x1, y + 4, x2 - x1, ROW - 8);
           ctx.strokeStyle = sel ? gold : act ? g : line; ctx.lineWidth = sel ? 3 : 1; ctx.strokeRect(x1 + 0.5, y + 4.5, Math.max(1, x2 - x1 - 1), ROW - 9);
@@ -162,7 +162,22 @@
       const t = x2t(x), inside = list.findIndex((it) => t >= it.start && t < it.end);
       return { zone: "row", k, edge: best, inside };
     }
-    function edgeMove(k, i, e, t) {   // move one mark of one row, with the item it touches in that row, never past its neighbours
+    /* A mark that is the same moment in another row moves with it: the start of an ayah's (or a sentence's) first word is the
+       start of the sentence and of the ayah, and the end of its last word their end. Each mark keeps its own limits; the
+       move goes as far as all of them allow. */
+    function edgeMove(k, i, e, t) {
+      const at = items(k)[i][e], marks = [];
+      ROWS.forEach(([r]) => items(r).forEach((it, j) => { if (Math.abs(it[e] - at) < 0.0015) marks.push([r, j]); }));
+      let lo = -Infinity, hi = Infinity; marks.forEach(([r, j]) => { const b = bounds(r, j, e); lo = Math.max(lo, b[0]); hi = Math.min(hi, b[1]); });
+      if (lo > hi) { lo = hi = at; }
+      t = Math.max(lo, Math.min(hi, t)); marks.forEach(([r, j]) => edgeMove1(r, j, e, t));
+    }
+    function bounds(k, i, e) {   // how far one mark may go in its own row
+      const L = items(k), it = L[i];
+      if (e === "start") { const p = L[i - 1], linked = p && Math.abs(p.end - it.start) < 0.0015; return [linked ? p.start + MIN : p ? p.end : 0, it.end - MIN]; }
+      const n = L[i + 1], linked = n && Math.abs(n.start - it.end) < 0.0015; return [it.start + MIN, linked ? n.end - MIN : n ? n.start : S.dur];
+    }
+    function edgeMove1(k, i, e, t) {   // move one mark of one row, with the item it touches in that row, never past its neighbours
       const L = items(k), it = L[i];
       if (e === "start") {
         const p = L[i - 1], linked = p && Math.abs(p.end - it.start) < 0.0015;
@@ -177,9 +192,9 @@
     canvas.addEventListener("mousemove", (ev) => {
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       if (S.drag) {
-        if (S.drag.zone === "over") { S.t0 = (1 - x / W()) * S.dur - W() / S.pps / 2; draw(); return; }
+        if (S.drag.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); return; }
         if (S.drag.edge) { if (!S.drag.moved) push(); S.drag.moved = true; edgeMove(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x)); mark(false); draw(); }
-        else if (Math.abs(x - S.drag.x) > 3) { S.drag.moved = true; S.t0 = S.drag.t0 + (x - S.drag.x) / S.pps; draw(); }
+        else if (Math.abs(x - S.drag.x) > 3) { S.drag.moved = true; S.t0 = S.drag.t0 - (x - S.drag.x) / S.pps; draw(); }
         return;
       }
       const h = hit(x, y); canvas.style.cursor = h.zone === "row" && h.edge ? "col-resize" : h.zone === "row" ? "pointer" : h.zone === "over" ? "pointer" : "text";
@@ -187,7 +202,7 @@
     canvas.addEventListener("mousedown", (ev) => {
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, h = hit(x, y);
       S.drag = Object.assign({ x, t0: S.t0, moved: false }, h);
-      if (h.zone === "over") { S.t0 = (1 - x / W()) * S.dur - W() / S.pps / 2; draw(); }
+      if (h.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); }
       canvas.focus(); ev.preventDefault();
     });
     window.addEventListener("mouseup", (ev) => {
@@ -204,7 +219,7 @@
     }, { passive: false });
 
     function fitAll() { S.pps = W() / Math.max(1, S.dur); S.t0 = 0; draw(); }
-    function zoom(f, at) { const c = at == null ? audio.currentTime : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - (W() - x) / S.pps; draw(); }
+    function zoom(f, at) { const c = at == null ? audio.currentTime : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - x / S.pps; draw(); }
     function seek(t) { audio.currentTime = Math.max(0, Math.min(S.dur, t)); S.stopAt = null; show(audio.currentTime); draw(); }
     function show(t) { const span = W() / S.pps; if (t < S.t0 || t > S.t0 + span) S.t0 = t - span * 0.2; }
     function toggle() { if (audio.paused) { S.stopAt = null; audio.play(); } else audio.pause(); }
@@ -241,7 +256,7 @@
     function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x); S.sel = null; mark(); paintDetail(); }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
-      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
+      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
       catch (e) { status.textContent = "✗ لم يُحفظ: " + e.message; }
     }
 
@@ -257,7 +272,7 @@
     }
     function cutsFor(k) {   // as the saved file will have them: the sentences after the basmala, as its cuts are made
       const bas = k === "groups" ? items("ayahs").filter((a) => a.ayah === 0).map((a) => ({ start: a.start, end: a.end })) : [];
-      const cs = Munajjam.cutSeq(bas.concat(items(k).map((it) => ({ start: it.start, end: it.end }))), S.dur, S.doc.recording === "reverb" ? "reverb" : "dry", S.doc.cut_lead == null ? 0.2 : S.doc.cut_lead);
+      const cs = Munajjam.cutSeq(bas.concat(items(k).map((it) => ({ start: it.start, end: it.end }))), S.dur, S.doc.recording === "reverb" ? "reverb" : "dry", S.doc.cut_lead == null ? 0.2 : S.doc.cut_lead, S.sil);
       return cs.slice(bas.length);
     }
     function cutText() {   // the selected ayah's or sentence's cut times, from the sound times as they are now
@@ -326,7 +341,7 @@
       else if (k === "1" || k === "2" || k === "3") setActive(ROWS[+k - 1][0]);
       else if (k === "m" || k === "M" || k === "ن") moveNearest();
       else if (k === "[") setEdge("start"); else if (k === "]") setEdge("end");
-      else if (k === "ArrowLeft") { ev.preventDefault(); step(1); } else if (k === "ArrowRight") { ev.preventDefault(); step(-1); }   // in Arabic the next item is to the left of the reader's eye on the bar, but later in time: ← goes forward
+      else if (k === "ArrowRight") { ev.preventDefault(); step(1); } else if (k === "ArrowLeft") { ev.preventDefault(); step(-1); }   // time runs left to right: the next item is to the rightr in time: ← goes forward
       else if (k === "ArrowDown") { ev.preventDefault(); stepAyah(1); } else if (k === "ArrowUp") { ev.preventDefault(); stepAyah(-1); }
       else if (k === "+" || k === "=") zoom(1.5); else if (k === "-") zoom(1 / 1.5); else if (k === "0") fitAll();
       else if ((ev.ctrlKey || ev.metaKey) && (k === "z" || k === "Z")) { ev.preventDefault(); undo(); }
