@@ -110,6 +110,12 @@
             if (cur) { ctx.fillStyle = ink; ctx.fillRect(x1 + 3, y + ROW - 8, x2 - x1 - 6, 2); }
           }
         });
+        // where the audio is cut (ayat and sentences): a small hollow triangle at the top of the row, from the sound times now
+        if (k !== "words") {
+          const cs = cutsFor(k);
+          ctx.strokeStyle = gold; ctx.lineWidth = 1.5;
+          cs.forEach((c) => [c.cut_start, c.cut_end].forEach((t) => { const x = t2x(t); if (x < 0 || x > w) return; ctx.beginPath(); ctx.moveTo(x - 5, y + 1); ctx.lineTo(x + 5, y + 1); ctx.lineTo(x, y + 9); ctx.closePath(); ctx.stroke(); }));
+        }
         // the row's name, at the right
         ctx.font = "bold 12px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.direction = "rtl";
         const tag = (act ? "● " : "") + name + " (" + AR(r + 1) + ")"; const tw = ctx.measureText(tag).width + 10;
@@ -207,18 +213,28 @@
     function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x); S.sel = null; mark(); paintDetail(); }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
-      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
+      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
       catch (e) { status.textContent = "✗ لم يُحفظ: " + e.message; }
     }
 
     function paintDetail() {
-      detail.innerHTML = ""; if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا.")); return; }
+      detail.innerHTML = ""; if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا. المثلث المفرّغ ▽ أعلى صفّي الآيات والجمل موضع القص، يُحسب من الأزمنة الحقيقية ونوع التلاوة (" + (S.doc.recording === "reverb" ? "فيها صدى: قبل بدء الصوت" : "خام: منتصف السكتة") + ").")); return; }
       const it = items(S.sel.k)[S.sel.i]; if (!it) return;
       const name = ROWS.find((r) => r[0] === S.sel.k)[1], lab = S.sel.k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ إعادة: " : "") + it.label + (it.at && it.rep ? " (رجع إلى آية " + AR(it.at.ayah_number) + "، الكلمة " + AR(it.at.word_index) + ")" : "");
       const num = (e) => { const inp = el("input", { type: "number", step: "0.01", value: it[e].toFixed(3), "aria-label": e === "start" ? "البداية بالثواني" : "النهاية بالثواني" }); inp.onchange = () => { push(); edgeMove(S.sel.k, S.sel.i, e, +inp.value); mark(); paintDetail(); }; return inp; };
       detail.append(el("strong", {}, name + ": " + lab), el("label", {}, "البداية ", num("start")), el("label", {}, "النهاية ", num("end")),
-        el("span", { class: "hint" }, "المدة " + (it.end - it.start).toFixed(2) + " ث"),
+        el("span", { class: "hint" }, "المدة " + (it.end - it.start).toFixed(2) + " ث" + cutText()),
         btn("▶ استمع", "", () => playItem()), btn("السابق ◂", "←", () => { setActive(S.sel.k); step(-1); }), btn("▸ التالي", "→", () => { setActive(S.sel.k); step(1); }));
+    }
+    function cutsFor(k) {   // as the saved file will have them: the sentences after the basmala, as its cuts are made
+      const bas = k === "groups" ? items("ayahs").filter((a) => a.ayah === 0).map((a) => ({ start: a.start, end: a.end })) : [];
+      const cs = Munajjam.cutSeq(bas.concat(items(k).map((it) => ({ start: it.start, end: it.end }))), S.dur, S.doc.recording === "reverb" ? "reverb" : "dry", S.doc.cut_lead == null ? 0.2 : S.doc.cut_lead);
+      return cs.slice(bas.length);
+    }
+    function cutText() {   // the selected ayah's or sentence's cut times, from the sound times as they are now
+      if (!S.sel || S.sel.k === "words") return "";
+      const c = cutsFor(S.sel.k)[S.sel.i];
+      return c ? " · ▽ القص من " + c.cut_start.toFixed(2) + " إلى " + c.cut_end.toFixed(2) : "";
     }
     function paintList() {
       const t = audio.currentTime; list.innerHTML = "";

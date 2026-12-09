@@ -64,7 +64,7 @@
 <body>
 <main>
   <h1>تزمين التلاوات</h1>
-  <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2)، ومعها كل رجوع للقارئ بعد وقف: الجملة التي بدأت بإعادة، ومن أي كلمة بدأت، والكلمات المكررة. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
+  <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف: الجملة التي بدأت بإعادة، ومن أي كلمة بدأت، والكلمات المكررة. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
 
   <section class="card">
     <h2>الإعدادات</h2>
@@ -74,6 +74,9 @@
       <div><label for="outname">مجلد الحفظ داخل مجلد المصحف <span class="hint">لا تجعله alignments حتى لا تُكتب فوق ملفات منجم</span></label><input id="outname" type="text" dir="ltr" value="alignments_tajweedformer"></div>
       <div><label for="pause">أقصر سكتة تفصل جملتين <span class="hint">بالثواني؛ والرجوع يبدأ جملة جديدة دائمًا</span></label><input id="pause" type="number" min="0.05" step="0.05" value="0.3"></div>
       <div><label for="back">أبعد رجوع يُبحث عنه <span class="hint">بالكلمات قبل موضع الوقف؛ ٠ = بلا رجوع</span></label><input id="back" type="number" min="0" max="40" step="1" value="12"></div>
+      <div><label for="rec">نوع التلاوة <span class="hint">يحدّد مواضع القص (cut_start و cut_end)؛ الأزمنة الحقيقية تُحفظ دائمًا</span></label>
+           <select id="rec"><option value="dry">خام بلا صدى: القص في منتصف السكتة</option><option value="reverb">فيها صدى ومؤثرات: القص قبل بدء الصوت</option></select></div>
+      <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
       <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
       <div><label class="check"><input id="basmala" type="checkbox" checked> في أول كل سورة البسملة <span class="hint">(إلا الفاتحة والتوبة)</span></label>
            <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label></div>
@@ -119,7 +122,7 @@ const qlWords = { needs_connection: "اتصل بالإنترنت ثم حاول �
 const qlSay = (e) => (e && qlWords[e.code]) || "تعذّر" + (e && e.code ? " (" + e.code + ")" : "") + (e && e.message ? ": " + e.message : ".");
 const sss = (n) => String(n).padStart(3, "0");
 const outFile = (n) => sss(n) + "_" + META.surahs[n].name.replace(/\s+/g, "_") + ".json";
-const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked });
+const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked, recording: $("#rec").value, leadMs: Math.round(Math.max(0, +$("#lead").value || 0) * 1000) });
 
 async function boot() {
   const [m, s] = await Promise.all([fetch("/public/data/meta.json").then((r) => r.json()), fetch("/public/data/search.json").then((r) => r.json())]);
@@ -208,7 +211,7 @@ async function timeFile(file, surah, o, onStep) {
   const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file);
-  return Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed });
+  return Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
 }
 
 async function mp3Warn(file) {   // an MP3 with no length header (Xing, Info, VBRI) can play off its times in browsers

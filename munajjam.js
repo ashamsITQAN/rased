@@ -2,13 +2,43 @@
    files of December 2026), and the three tiers the review screen edits: the ayat, the breath groups (sentences) and the
    words, each kept apart. Times in the file are seconds from the start of the audio file, to the millisecond.
    Words are the spoken segments in time order: a word read again after a stop is listed again, with is_repetition, and a
-   sentence that begins by going back says so (is_repetition), where it begins (starts_at) and which words it repeats. */
+   sentence that begins by going back says so (is_repetition), where it begins (starts_at) and which words it repeats.
+   Two times for each ayah, sentence and the basmala: start and end are the sound itself (for following the reading and
+   highlighting words); cut_start and cut_end are where to cut the audio so a clip sounds natural (Ahmad, 9 Dec 2026). A dry
+   recording ("recording": "dry") is cut in the middle of the silence between two items; one with reverb or effects
+   ("reverb") is cut cut_lead seconds before the next sound begins, so the echo stays with the item before. */
 (function (root) {
   "use strict";
   const s3 = (ms) => (ms == null ? null : Math.round(ms) / 1000);
   const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true. word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (tools/tazmin).";
 
-  /* build({ surah, surahName, reciter, reciterCode, audioFile, sha256, spoken, pauseMs, notTimed })
+  /* cutSeq(items, dur, mode, lead): sets cut_start and cut_end (seconds) on items { start, end } in time order. Before the
+     first item the silence runs from the file's start, after the last to the file's end (all of it with reverb). Two items
+     that touch or overlap (no silence between them) are cut where the second begins. */
+  function cutSeq(items, dur, mode, lead) {
+    const r = (x) => Math.round(x * 1000) / 1000;
+    items.forEach((it, i) => {
+      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd;
+      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : prevEnd + gap / 2;
+      it.cut_start = r(Math.max(0, b));
+      if (i) items[i - 1].cut_end = r(gap <= 0 ? Math.max(items[i - 1].end, it.start) : b);
+    });
+    const last = items[items.length - 1];
+    if (last) last.cut_end = r(dur == null || dur < last.end ? last.end : mode === "reverb" ? dur : last.end + (dur - last.end) / 2);
+    return items;
+  }
+  /* cuts(doc): the cut times of the basmala, the ayat (in time order) and the sentences, from their sound times. */
+  function cuts(doc) {
+    const mode = doc.recording === "reverb" ? "reverb" : "dry", lead = doc.cut_lead == null ? 0.2 : doc.cut_lead, dur = doc.audio_duration;
+    const ok = (x) => x && x.start != null && x.end != null, bas = ok(doc.basmala) ? [doc.basmala] : [];
+    cutSeq(bas.concat(doc.ayahs.filter(ok)).sort((a, b) => a.start - b.start), dur, mode, lead);
+    const gs = (doc.breath_groups || []).filter((g) => g.start_time != null).map((g) => ({ g, start: g.start_time, end: g.end_time }));
+    cutSeq(bas.map((b) => ({ start: b.start, end: b.end })).concat(gs), dur, mode, lead);
+    gs.forEach((x) => { x.g.cut_start = x.cut_start; x.g.cut_end = x.cut_end; });
+    return doc;
+  }
+
+  /* build({ surah, surahName, reciter, reciterCode, audioFile, sha256, spoken, pauseMs, notTimed, durationMs, recording, leadMs })
      spoken: [{ id, ayah, index, text, start, end (ms), back }] in time order (ayah 0 is the basmala); back: the reading went
      back to begin this word. notTimed: words the alignment did not reach. */
   function build(o) {
@@ -26,10 +56,11 @@
     const groups = []; let g = null, prev = null;
     real.forEach((w) => { if (!g || w.back || w.start - prev.end >= o.pauseMs) groups.push((g = [])); g.push(w); prev = w; });
     const ref = (w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.text });
-    return {
+    return cuts({
       riwayah: "hafs_an_asim", ayah_numbering_system: "kufi", time_unit: "second", time_origin: "start_of_audio_file",
       made_by: "tazmin", method: "tool", word_segmentation: WORD_SEGMENTATION, format_version: 2,
       surah_number: o.surah, audio_sha256: o.sha256 || null, audio_file: o.audioFile, reciter_code: o.reciterCode || null,
+      audio_duration: s3(o.durationMs), recording: o.recording === "reverb" ? "reverb" : "dry", cut_lead: s3(o.leadMs == null ? 200 : o.leadMs),
       total_ayahs: ayahs.length, total_breath_groups: groups.length,
       ayahs,
       breath_groups: groups.map((ws, i) => ({ group_index: i + 1, start_time: s3(ws[0].start), end_time: s3(ws[ws.length - 1].end), duration: s3(ws[ws.length - 1].end - ws[0].start),
@@ -40,7 +71,7 @@
       total_repetitions: groups.filter((ws) => ws[0].back).length,
       not_timed: (o.notTimed || []).map(ref),
       min_pause: s3(o.pauseMs),
-    };
+    });
   }
 
   /* toTiers(doc): the three tiers of any format_version 2 file (Munajjam's own too), times in seconds, each in time order. */
@@ -58,7 +89,7 @@
 
   /* fromTiers(doc, tiers): the file again with the edited times. The ayat take their own tier's times, the words theirs and
      the sentences theirs; a sentence's words are the words whose middle falls inside it, cut to its bounds, as Munajjam does. */
-  function fromTiers(doc, T) {
+  function fromTiers(doc, T, dur) {
     const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000;
     const ay = new Map(T.ayahs.map((a) => [a.ayah, a]));
     out.ayahs.forEach((a) => { const t = ay.get(a.ayah_number); if (t) { a.start = r(t.start); a.end = r(t.end); } });
@@ -78,9 +109,11 @@
     out.total_breath_groups = out.breath_groups.length;
     out.total_repetitions = out.breath_groups.filter((g) => g.is_repetition).length;
     out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
-    return out;
+    if (out.audio_duration == null && dur) out.audio_duration = r(dur);
+    if (!out.recording) out.recording = "dry";
+    return cuts(out);
   }
 
-  const api = { build, toTiers, fromTiers };
+  const api = { build, toTiers, fromTiers, cuts, cutSeq };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
