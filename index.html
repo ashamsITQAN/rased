@@ -23,6 +23,7 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 18px; }
   label { display: block; font-weight: 600; margin-bottom: 4px; }
+  [hidden] { display: none !important; }
   .hint { display: block; font-weight: 400; color: var(--mute); font-size: 13px; }
   input, select, button { font: inherit; }
   input[type=number], input[type=text], select, input[type=file] { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
@@ -59,7 +60,16 @@
   .ed-detail { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 4px; min-height: 52px; }
   .ed-detail label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
   .ed-detail input { width: 110px; direction: ltr; }
-  .ed-list { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .ed-lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  @media (max-width: 800px) { .ed-lower { grid-template-columns: 1fr; } }
+  .ed-list { position: relative; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .ed-text { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--card); }
+  .ed-text-h { color: var(--mute); font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .ed-text-b { margin: 0; font-family: "Amiri Quran", "Amiri", "Traditional Arabic", serif; font-size: 27px; line-height: 2.1; }
+  .ed-text-b .w { cursor: pointer; border-radius: 4px; padding: 0 1px; }
+  .ed-text-b .w:hover { background: var(--soft); }
+  .ed-text-b .w.now { background: var(--soft); text-decoration: underline 3px; text-underline-offset: 8px; font-weight: 700; }
+  .ed-text-b .w.fl { text-decoration: underline dashed 2px var(--gold); text-underline-offset: 8px; }
   .ed-ay { display: grid; grid-template-columns: 70px 1fr 170px; gap: 8px; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink); font-weight: 400; background: var(--card); }
   .ed-ay .n { font-weight: 700; } .ed-ay .t { direction: ltr; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
   .ed-ay .tx { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

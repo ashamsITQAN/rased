@@ -60,7 +60,9 @@
         S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem();
       } }, el("span", { class: "n" }, "آية " + AR(p.ayah_number)), el("span", { class: "tx" }, p.word + " — " + rvText(p)), el("span", { class: "t" }, clock(p.start)))));
     } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
-    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, list, audio);
+    // beside the list, the whole text of the ayah playing (or chosen), its word now marked: where the ayah begins and ends, to the eye
+    const textBox = el("div", { class: "ed-text", "aria-live": "off" });
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, el("div", { class: "ed-lower" }, list, textBox), audio);
     const ctx = canvas.getContext("2d");
 
     // peaks for the waveform
@@ -263,26 +265,55 @@
       const c = cutsFor(S.sel.k)[S.sel.i];
       return c ? " · ▽ القص من " + c.cut_start.toFixed(2) + " إلى " + c.cut_end.toFixed(2) : "";
     }
-    function paintList() {
-      const t = audio.currentTime; list.innerHTML = "";
+    function focusAyah() {   // the ayah playing; else the one chosen; else the last to begin before the playhead
+      const t = audio.currentTime, A = items("ayahs"), cur = A.findIndex((a) => t >= a.start && t < a.end);
+      if (cur >= 0) return cur;
+      if (S.sel && S.sel.k === "ayahs") return S.sel.i;
+      if (S.sel) { const it = items(S.sel.k)[S.sel.i]; if (it) { const k = A.findIndex((a) => it.start >= a.start - 1e-6 && it.start < a.end); if (k >= 0) return k; } }
+      let k = -1; A.forEach((a, i) => { if (a.start <= t) k = i; }); return Math.max(0, k);
+    }
+    let textAyah = -2, textWord = -2;
+    function paintText(force) {
+      const A = items("ayahs"), ai = focusAyah(), a = A[ai], t = audio.currentTime, W_ = items("words");
+      const now = W_.find((w) => t >= w.start && t < w.end), nowKey = now ? now.ayah + ":" + now.index : null;
+      if (!force && ai === textAyah && nowKey === textWord) return; textAyah = ai; textWord = nowKey;
+      textBox.innerHTML = ""; if (!a) return;
+      const ws = W_.filter((w) => w.ayah === a.ayah && !w.rep);
+      textBox.append(el("div", { class: "ed-text-h" }, (a.ayah === 0 ? "البسملة" : "الآية " + AR(a.ayah)) + " · " + clock(a.start) + " – " + clock(a.end)));
+      const body = el("p", { class: "ed-text-b" });
+      ws.forEach((w) => {
+        const i = W_.indexOf(w), on = nowKey === w.ayah + ":" + w.index;
+        body.append(el("span", { class: "w" + (on ? " now" : "") + (flag.has(w.ayah + ":" + w.index) ? " fl" : ""), title: clock(w.start), onclick: () => { S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem(); } }, (flag.has(w.ayah + ":" + w.index) ? "⚑" : "") + w.label), " ");
+      });
+      textBox.append(body);
+    }
+    function paintList(scroll) {
+      const t = audio.currentTime; list.innerHTML = ""; let top = null;
       items("ayahs").forEach((a, i) => {
         const cur = t >= a.start && t < a.end, sel = S.sel && S.sel.k === "ayahs" && S.sel.i === i;
         const words = items("words").filter((w) => w.ayah === a.ayah).slice(0, 6).map((w) => w.label).join(" ");
         const b = el("button", { class: "ed-ay" + (cur ? " cur" : "") + (sel ? " sel" : ""), onclick: () => { S.sel = { k: "ayahs", i }; setActive("ayahs"); paintDetail(); playItem(); paintList(); } },
           el("span", { class: "n" }, (cur ? "▶ " : sel ? "● " : "") + (a.ayah === 0 ? "البسملة" : AR(a.ayah))), el("span", { class: "tx" }, words), el("span", { class: "t" }, clock(a.start) + " – " + clock(a.end)));
-        list.append(b); if (cur && S.follow && !audio.paused) b.scrollIntoView({ block: "nearest" });
+        list.append(b); if (cur || (sel && !top)) top = cur ? b : top || b;
       });
+      if (scroll !== false && top) list.scrollTop = top.offsetTop;   // the ayah playing at the top of the list (the page itself does not move)
+      paintText(true);
     }
     let lastAyah = -1;
+    function follow_() {   // the list and the ayah's text follow the playhead (from each frame, and from the player's own time events)
+      const ai = items("ayahs").findIndex((a) => audio.currentTime >= a.start && audio.currentTime < a.end);
+      if (ai !== lastAyah) { lastAyah = ai; paintList(ai >= 0 && S.follow); } else paintText(false);
+    }
+    audio.addEventListener("timeupdate", follow_); audio.addEventListener("seeked", follow_);
     function tick() {
       if (!host.isConnected) return;
       if (!audio.paused) {
         const t = audio.currentTime;
         if (S.stopAt != null && t >= S.stopAt) { if (S.loop && S.segStart != null) audio.currentTime = S.segStart; else { audio.pause(); S.stopAt = null; } }
         if (S.follow && !S.drag) { const span = W() / S.pps; if (t > S.t0 + span * 0.85 || t < S.t0) S.t0 = t - span * 0.15; }
-        const ai = items("ayahs").findIndex((a) => t >= a.start && t < a.end); if (ai !== lastAyah) { lastAyah = ai; paintList(); }
         draw();
       }
+      follow_();
       requestAnimationFrame(tick);
     }
     audio.addEventListener("play", () => { playBtn.textContent = "⏸ إيقاف"; });
