@@ -43,6 +43,10 @@
     const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
     const detail = el("div", { class: "ed-detail" });
     const list = el("div", { class: "ed-list", "aria-label": "قائمة الآيات" });
+    // the list shows the ayahs or the sentences, as the reviewer chooses (Ahmad, 9 Dec 2026), kept for the next file
+    let listK = "ayahs"; try { if (localStorage.getItem("tazmin-list") === "groups") listK = "groups"; } catch (e) {}
+    const listBar = el("div", { class: "ed-listbar", role: "radiogroup", "aria-label": "تعرض القائمة" });
+    const listBtns = [["ayahs", "الآيات"], ["groups", "الجمل"]].map(([k, name]) => { const b = el("button", { role: "radio", onclick: () => { listK = k; try { localStorage.setItem("tazmin-list", k); } catch (e) {} lastItem = -2; paintList(); } }, name); listBar.append(b); return [k, name, b]; });
     const head = el("div", { class: "ed-head" }, el("strong", {}, (o.title || "") + " — ", el("bdi", {}, o.file.name)), status);
     host.append(head);
     (o.warn || []).forEach((t) => host.append(el("div", { class: "warn" }, t)));
@@ -62,7 +66,7 @@
     } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
     // beside the list, the whole text of the ayah playing (or chosen), its word now marked: where the ayah begins and ends, to the eye
     const textBox = el("div", { class: "ed-text", "aria-live": "off" });
-    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, el("div", { class: "ed-lower" }, list, textBox), audio);
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, el("div", { class: "ed-lower" }, el("div", {}, listBar, list), textBox), audio);
     const ctx = canvas.getContext("2d");
 
     // peaks for the waveform
@@ -303,21 +307,26 @@
       textBox.append(body);
     }
     function paintList(scroll) {
-      const t = audio.currentTime; list.innerHTML = ""; let top = null;
-      items("ayahs").forEach((a, i) => {
-        const cur = t >= a.start && t < a.end, sel = S.sel && S.sel.k === "ayahs" && S.sel.i === i;
-        const words = items("words").filter((w) => w.ayah === a.ayah).slice(0, 6).map((w) => w.label).join(" ");
-        const b = el("button", { class: "ed-ay" + (cur ? " cur" : "") + (sel ? " sel" : ""), onclick: () => { S.sel = { k: "ayahs", i }; setActive("ayahs"); paintDetail(); playItem(); paintList(); } },
-          el("span", { class: "n" }, (cur ? "▶ " : sel ? "● " : "") + (a.ayah === 0 ? "البسملة" : AR(a.ayah))), el("span", { class: "tx" }, words), el("span", { class: "t" }, clock(a.start) + " – " + clock(a.end)));
+      const t = audio.currentTime, k = listK, L = items(k); list.innerHTML = ""; let top = null;
+      listBtns.forEach(([kk, name, b]) => { b.setAttribute("aria-checked", kk === k); b.textContent = (kk === k ? "● " : "") + name + " (" + AR(items(kk).length) + ")"; });
+      list.setAttribute("aria-label", k === "groups" ? "قائمة الجمل" : "قائمة الآيات");
+      L.forEach((a, i) => {
+        const cur = t >= a.start && t < a.end, sel = S.sel && S.sel.k === k && S.sel.i === i;
+        // an ayah: its number and first words; a sentence: its number, the ayat it spans, ↺ where the reciter went back, and its words
+        const n = k === "groups" ? AR(i + 1) + (a.rep ? " ↺" : "") : a.ayah === 0 ? "البسملة" : AR(a.ayah);
+        const span = (a.ayahs || []).length ? "﴿" + AR(a.ayahs[0]) + (a.ayahs.length > 1 ? "–" + AR(a.ayahs[a.ayahs.length - 1]) : "") + "﴾ " : "";
+        const words = k === "groups" ? span + a.label : items("words").filter((w) => w.ayah === a.ayah).slice(0, 6).map((w) => w.label).join(" ");
+        const b = el("button", { class: "ed-ay" + (cur ? " cur" : "") + (sel ? " sel" : ""), title: k === "groups" && a.rep ? "↺ رجع القارئ في أولها إلى كلمات قبلها" : "", onclick: () => { S.sel = { k, i }; setActive(k); paintDetail(); playItem(); paintList(); } },
+          el("span", { class: "n" }, (cur ? "▶ " : sel ? "● " : "") + n), el("span", { class: "tx" }, words), el("span", { class: "t" }, clock(a.start) + " – " + clock(a.end)));
         list.append(b); if (cur || (sel && !top)) top = cur ? b : top || b;
       });
       if (scroll !== false && top) list.scrollTop = top.offsetTop;   // the ayah playing at the top of the list (the page itself does not move)
       paintText(true);
     }
-    let lastAyah = -1;
+    let lastItem = -1;
     function follow_() {   // the list and the ayah's text follow the playhead (from each frame, and from the player's own time events)
-      const ai = items("ayahs").findIndex((a) => audio.currentTime >= a.start && audio.currentTime < a.end);
-      if (ai !== lastAyah) { lastAyah = ai; paintList(ai >= 0 && S.follow); } else paintText(false);
+      const ai = items(listK).findIndex((a) => audio.currentTime >= a.start && audio.currentTime < a.end);
+      if (ai !== lastItem) { lastItem = ai; paintList(ai >= 0 && S.follow); } else paintText(false);
     }
     audio.addEventListener("timeupdate", follow_); audio.addEventListener("seeked", follow_);
     function tick() {

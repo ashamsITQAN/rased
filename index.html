@@ -62,6 +62,7 @@
   .ed-detail input { width: 110px; direction: ltr; }
   .ed-lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
   @media (max-width: 800px) { .ed-lower { grid-template-columns: 1fr; } }
+  .ed-listbar { display: flex; gap: 6px; margin-bottom: 6px; } .ed-listbar button[aria-checked="true"] { outline: 2px solid var(--gold); }
   .ed-list { position: relative; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .ed-text { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--card); }
   .ed-text-h { color: var(--mute); font-size: 14px; font-weight: 700; margin-bottom: 4px; }
@@ -112,7 +113,7 @@
       <button id="one">زمّن الملف</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
-    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد؛ أزمنة الكلمات والآيات تبقى كما هي، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
+    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد، بـ«أقصر سكتة» المكتوبة في الإعدادات أعلاه؛ أزمنة الكلمات والآيات تبقى كما هي، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
     <p id="eta" class="hint" aria-live="polite"></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
@@ -364,7 +365,10 @@ async function recutAll() {
       const audio = await TazminAudio.openAudio(await ah.getFile(), () => ah.getFile());
       const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks(step)));
       if (!sil) { skipped.push(nm + " (الصوت قصير جدًا)"); continue; }
-      const nd = Munajjam.regroup(doc, sil);
+      // the shortest pause is the one set now, so a surah timed with another (at-Tawba at 1 s, Ahmad) is redone with it;
+      // with a new one, the stops change, and the words' edges at them are measured again
+      const mp = opts().pauseMs / 1000, same = Math.abs((doc.min_pause || 0.3) - mp) < 1e-9;
+      const nd = Munajjam.regroup(same ? doc : Object.assign({}, doc, { min_pause: mp, word_edges: undefined }), sil);
       keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
       let kept = false; try { await keep.getFileHandle(nm); kept = true; } catch (e) {}   // the first copy kept is the one before any of this
       let w; if (!kept) { w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close(); }
