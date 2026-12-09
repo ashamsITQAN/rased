@@ -64,6 +64,17 @@
         S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem();
       } }, el("span", { class: "n" }, "آية " + AR(p.ayah_number)), el("span", { class: "tx" }, p.word + " — " + rvText(p)), el("span", { class: "t" }, clock(p.start)))));
     } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
+    // places to listen to (munajjam.js regroup): a silence inside one word's time, where a going back may not have been timed
+    const DQ = S.doc.doubts || [];
+    if (DQ.length) {
+      rv.append(el("h3", {}, "مواضع للسماع: " + AR(DQ.length)),
+        el("p", { class: "hint" }, "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت. التلاوة المتصلة لا يكون فيها هذا، فالأغلب أن القارئ وقف ثم رجع فأعاد كلمات لم تُكتب إعادتها، وأزمنة تلك الكلمة غير موثوقة. اضغط الموضع لتسمعه من قبل السكتة."));
+      DQ.forEach((d) => rv.append(el("button", { class: "ed-ay", onclick: () => {
+        const i = items("words").findIndex((w) => w.ayah === d.ayah_number && w.index === d.word_index && Math.abs(w.start - d.start) < 0.05);
+        if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
+        seek(Math.max(0, d.quiet[0] - 2)); audio.play();
+      } }, el("span", { class: "n" }, "آية " + AR(d.ayah_number)), el("span", { class: "tx" }, "⏸ " + d.word + " — سكتة " + AR((d.quiet[1] - d.quiet[0]).toFixed(2)).replace(".", "٫") + " ث داخلها"), el("span", { class: "t" }, clock(d.quiet[0])))));
+    }
     // beside the list, the whole text of the ayah playing (or chosen), its word now marked: where the ayah begins and ends, to the eye
     const textBox = el("div", { class: "ed-text", "aria-live": "off" });
     host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rv, el("div", { class: "ed-lower" }, el("div", {}, listBar, list), textBox), audio);

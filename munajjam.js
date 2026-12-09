@@ -23,7 +23,7 @@
      mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms.
      Badr al-Turki's al-Anfal: the model often carries a word 0.2 s into the silence after it, so a stop at an ayah's end can
      leave a gap under min_pause; the silence is measured on into the words' edges. */
-  const QUIET_PART = 0.25, QUIET_MIN = 0.1, EDGES = "sound at stops, 2";   // EDGES: the rule's name in the file (a new rule, a new name)
+  const QUIET_PART = 0.25, QUIET_MIN = 0.1, TOUCH = 0.1, EDGES = "sound at stops, 2";   // EDGES: the rule's name in the file (a new rule, a new name)
   function silences(levels) {
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
     if (so.length < 100) return null;
@@ -76,6 +76,10 @@
         let s0 = Math.round(q[0] * 100), s1 = Math.round(q[1] * 100); const L = Math.max(0, Math.ceil((lo == null ? a : lo) * 100 - 1e-6)), H = Math.min(levels.length, Math.floor((hi == null ? b : hi) * 100 + 1e-6));
         while (s0 - 1 >= L && levels[s0 - 1] < line) s0 -= 1;
         while (s1 < H && levels[s1] < line) s1 += 1;
+        // a quiet away from the meeting of the two words is not a stop between them: the reciter stopped inside the word's
+        // time and began again, a going back the model did not follow (at-Tawba 4: أَحَدًا, then a stop, then «وَلَمْ يُظَاهِرُوا…»
+        // again, all of it given to أَحَدًا; taken for a stop before it, it gave the first أَحَدًا to عَلَيْكُمْ)
+        if (s0 / 100 > b + TOUCH || s1 / 100 < a - TOUCH) return null;
         return [s0 / 100, s1 / 100];
       },
       // a pause: the sound goes quiet in the gap, the gap or that silence lasting min at least
@@ -250,6 +254,13 @@
     out.total_breath_groups = out.breath_groups.length;
     out.total_repetitions = out.breath_groups.filter((x) => x.is_repetition).length;
     out.pause_by = sil ? "sound" : "gap";
+    // places to listen to: a silence of min_pause or more inside one word's time, with its sound on both sides. Fluent
+    // recitation has none: the reciter stopped and began again, and the model gave the going back to that word
+    // (at-Tawba 4:13 and 37:19, Badr al-Turki). The timings there are not trusted; nothing is moved.
+    const dq = Math.min(minPause, 0.3);   // (a long min_pause, at-Tawba timed at 1 s, does not hide them)
+    if (sil) out.doubts = all.map((w) => [w, sil.longest(w.start, w.end)])
+      .filter(([w, q]) => q && q[1] - q[0] >= dq - 1e-9 && q[0] - w.start >= 0.25 && w.end - q[1] >= 0.25)
+      .map(([w, q]) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end, quiet: [r(q[0]), r(q[1])] }));
     return cuts(out, sil);
   }
   /* levels from the waveform's peaks (the min and max of every 5 ms): the loudest of each 10 ms, in dB */
