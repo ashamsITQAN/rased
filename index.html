@@ -112,7 +112,7 @@
       <button id="one">زمّن الملف</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
-    <div class="row" style="margin-top:10px"><button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
+    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد؛ أزمنة الكلمات والآيات تبقى كما هي، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
     <p id="eta" class="hint" aria-live="polite"></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
@@ -286,6 +286,7 @@ async function pick() {
   if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
   const out = await outDir(false);
   if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) { q.state = "had"; q.note = "مزمّنة من قبل"; }
+  { const od = await outDir(false); let n = 0; if (od) for await (const [nm] of od.entries()) if (/\.json$/i.test(nm)) n += 1; $("#recut").hidden = $("#recutnote").hidden = !n; }
   paintQueue(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
   (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
   say(queue.length ? "في المجلد " + AR(queue.length) + " ملفًا صوتيًا. اضغط «ابدأ تزمين المجلد»." : "لم أجد في المجلد ملفات صوتية.");
@@ -346,6 +347,34 @@ async function openEditor(doc, file, save) {
 /* A length header (Xing for a variable bitrate, Info for a constant one) for each MP3 of the folder that has none, written
    as a copy into a subfolder: the frames are not touched, so the samples and the timings stay the same (mp3header.js). The
    copy is another file, with its own SHA-256: time the copies if they are the files that will be published. */
+/* Sentences and cuts again, from the sound, for the surahs this folder has timed already (files made before the pauses were
+   taken from the sound, 9 Dec): the word and ayah times are kept; the old file is kept in a subfolder. */
+async function recutAll() {
+  if (busy) return; busy = true; $("#recut").disabled = true; let done = 0, skipped = [];
+  try {
+    const od = await outDir(false); if (!od) return;
+    const names = []; for await (const [nm, h] of od.entries()) if (h.kind === "file" && /\.json$/i.test(nm)) names.push(nm);
+    names.sort(); let keep = null;
+    for (const [i, nm] of names.entries()) {
+      const doc = JSON.parse(await (await (await od.getFileHandle(nm)).getFile()).text());
+      let ah = null; try { ah = await dirHandle.getFileHandle(doc.audio_file); } catch (e) {}
+      if (!ah || !doc.ayahs) { skipped.push(nm + " (لم أجد صوته «" + (doc.audio_file || "؟") + "»)"); continue; }
+      const step = (p) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — قراءة الصوت " + AR(Math.round(p * 100)) + "٪");
+      step(0);
+      const audio = await TazminAudio.openAudio(await ah.getFile(), () => ah.getFile());
+      const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks(step)));
+      if (!sil) { skipped.push(nm + " (الصوت قصير جدًا)"); continue; }
+      const nd = Munajjam.regroup(doc, sil);
+      keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
+      let w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
+      w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
+      done += 1;
+      const q = queue.find((x) => x.name === doc.audio_file); if (q) { q.note = "✓ أُعيد حسابها: " + AR(doc.total_breath_groups) + " جملة ← " + AR(nd.total_breath_groups); paintQueue(); }
+    }
+    say("أُعيد حساب الجمل والقص لـ" + AR(done) + " سورة من الصوت." + (skipped.length ? " لم تُحسب: " + skipped.join("، ") + "." : "") + " النسخ القديمة في «قبل_إعادة_الحساب».");
+  } catch (e) { console.error(e); say(qlSay(e)); }
+  finally { busy = false; $("#recut").disabled = false; }
+}
 async function addHeaders() {
   if (busy) return; busy = true; $("#hdr").disabled = true;
   const tally = { Xing: 0, Info: 0, had: 0, bad: 0 }; let out = null;
@@ -391,6 +420,7 @@ async function openForReview() {
   } catch (e) { if (e.name !== "AbortError") say("تعذّر فتح الملف: " + e.message); }
 }
 $("#hdr").onclick = addHeaders;
+$("#recut").onclick = recutAll;
 $("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one; $("#openrev").onclick = openForReview;
 $("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };
 $("#rv").onchange = $("#skip").onchange = () => paintEta();

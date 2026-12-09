@@ -20,7 +20,9 @@
      its 10 ms, digital silence aside). The model's word times leave a held ghunna or madd outside the words (اللَّهِ, لَّن يَحُور,
      حِسَابًا يَسِيرًا), so a gap between two words is not a pause by itself: it is one when the sound in it goes quiet. Measured on
      al-Husary's al-Inshiqaq and al-Minshawi's al-Mulk, Ya-Sin and al-Ikhlas: of 105 gaps of no stop (inside an ayah, no stop
-     mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms. */
+     mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms.
+     Badr al-Turki's al-Anfal: the model often carries a word 0.2 s into the silence after it, so a stop at an ayah's end can
+     leave a gap under min_pause; the silence is measured on into the words' edges. */
   const QUIET_PART = 0.25, QUIET_MIN = 0.1;
   function silences(levels) {
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
@@ -37,15 +39,25 @@
         }
         return best ? [best[0] / 100, best[1] / 100] : null;
       },
-      pause(a, b, min) { const q = b - a >= min - 1e-9 && this.longest(a, b); return !!q && q[1] - q[0] >= QUIET_MIN - 1e-9; },
+      // the quiet stretch of the gap a-b, carried on through quiet into the words on either side (no further than lo and hi):
+      // the model's times often end a word, or begin one, inside the silence around it
+      around(a, b, lo, hi) {
+        const q = this.longest(a, b); if (!q) return null;
+        let s0 = Math.round(q[0] * 100), s1 = Math.round(q[1] * 100); const L = Math.max(0, Math.ceil((lo == null ? a : lo) * 100 - 1e-6)), H = Math.min(levels.length, Math.floor((hi == null ? b : hi) * 100 + 1e-6));
+        while (s0 - 1 >= L && levels[s0 - 1] < line) s0 -= 1;
+        while (s1 < H && levels[s1] < line) s1 += 1;
+        return [s0 / 100, s1 / 100];
+      },
+      // a pause: the sound goes quiet in the gap, the gap or that silence lasting min at least
+      pause(a, b, min, lo, hi) { const q = b > a && this.around(a, b, lo, hi); return !!q && q[1] - q[0] >= QUIET_MIN - 1e-9 && (b - a >= min - 1e-9 || q[1] - q[0] >= min - 1e-9); },
     };
   }
   /* cutSeq: dry, the cut in the middle of the quiet between two items (of the gap, when the sound never goes quiet in it) */
   function cutSeq(items, dur, mode, lead, sil) {
     const r = (x) => Math.round(x * 1000) / 1000;
     items.forEach((it, i) => {
-      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.longest(prevEnd, it.start) : null;
-      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? (q[0] + q[1]) / 2 : prevEnd + gap / 2;
+      const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.around(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
+      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? Math.max(prevEnd, Math.min(it.start, (q[0] + q[1]) / 2)) : prevEnd + gap / 2;   // never inside an item's own times
       it.cut_start = r(Math.max(0, b));
       if (i) items[i - 1].cut_end = r(gap <= 0 ? Math.max(items[i - 1].end, it.start) : b);
     });
@@ -81,9 +93,9 @@
     // sentences: a new one after every pause of at least pauseMs (where the sound goes quiet, when its levels are given), and
     // wherever the reading went back
     const sil = o.levels ? silences(o.levels) : null;
-    const pause = (a, b) => (sil ? sil.pause(a / 1000, b / 1000, o.pauseMs / 1000) : b - a >= o.pauseMs);
+    const pause = (p, w) => (sil ? sil.pause(p.end / 1000, w.start / 1000, o.pauseMs / 1000, p.start / 1000, w.end / 1000) : w.start - p.end >= o.pauseMs);
     const groups = []; let g = null, prev = null;
-    real.forEach((w) => { if (!g || w.back || pause(prev.end, w.start)) groups.push((g = [])); g.push(w); prev = w; });
+    real.forEach((w) => { if (!g || w.back || pause(prev, w)) groups.push((g = [])); g.push(w); prev = w; });
     const ref = (w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.text });
     return cuts({
       riwayah: "hafs_an_asim", ayah_numbering_system: "kufi", time_unit: "second", time_origin: "start_of_audio_file",
@@ -144,12 +156,37 @@
     return cuts(out, sil);
   }
 
+  /* regroup(doc, sil): the sentences and the cuts of a timing file again, from where its sound goes quiet, its word and ayah
+     times kept as they are (edits by hand too). A sentence that began where the reading went back still begins there. */
+  function regroup(doc, sil) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000, minPause = out.min_pause || 0.3;
+    const flat = []; out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) flat.push(w); }));
+    flat.sort((x, y) => x.start - y.start);
+    const back = new Set();
+    (doc.breath_groups || []).filter((g) => g.is_repetition && g.words && g.words.length).forEach((g) => {
+      const f = g.words[0], k = flat.findIndex((w) => w.ayah_number === f.ayah_number && w.word_index === f.word_index && Math.abs(w.start - f.start) < 0.05);
+      if (k >= 0) back.add(k);
+    });
+    const groups = []; let g = null;
+    flat.forEach((w, i) => {
+      if (!g || back.has(i) || (sil ? sil.pause(flat[i - 1].end, w.start, minPause, flat[i - 1].start, w.end) : w.start - flat[i - 1].end >= minPause - 1e-9)) groups.push((g = { back: back.has(i), ws: [] }));
+      g.ws.push(w);
+    });
+    const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+    out.breath_groups = groups.map(({ back: b, ws }, i) => ({ group_index: i + 1, start_time: r(ws[0].start), end_time: r(ws[ws.length - 1].end), duration: r(ws[ws.length - 1].end - ws[0].start),
+      text: ws.map((w) => w.word).join(" "), similarity: null, words: ws.map((w) => Object.assign({}, w)), ayah_numbers: [...new Set(ws.map((w) => w.ayah_number))],
+      is_repetition: b, starts_at: ref(ws[0]), repeated_words: ws.filter((w) => w.is_repetition).map(ref) }));
+    out.total_breath_groups = out.breath_groups.length;
+    out.total_repetitions = out.breath_groups.filter((x) => x.is_repetition).length;
+    out.pause_by = sil ? "sound" : "gap";
+    return cuts(out, sil);
+  }
   /* levels from the waveform's peaks (the min and max of every 5 ms): the loudest of each 10 ms, in dB */
   function levelsOfPeaks(P) {
     const n = Math.floor(P.max.length / 2), out = new Float32Array(n);
     for (let i = 0; i < n; i++) { const m = Math.max(-P.min[2 * i], P.max[2 * i], -P.min[2 * i + 1], P.max[2 * i + 1]); out[i] = Math.max(-120, 20 * Math.log10(m + 1e-12)); }
     return out;
   }
-  const api = { build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks };
+  const api = { build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
