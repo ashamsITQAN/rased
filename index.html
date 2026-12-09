@@ -366,7 +366,8 @@ async function recutAll() {
       if (!sil) { skipped.push(nm + " (الصوت قصير جدًا)"); continue; }
       const nd = Munajjam.regroup(doc, sil);
       keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
-      let w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
+      let kept = false; try { await keep.getFileHandle(nm); kept = true; } catch (e) {}   // the first copy kept is the one before any of this
+      let w; if (!kept) { w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close(); }
       w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
       done += 1;
       const q = queue.find((x) => x.name === doc.audio_file); if (q) { q.note = "✓ أُعيد حسابها: " + AR(doc.total_breath_groups) + " جملة ← " + AR(nd.total_breath_groups); paintQueue(); }

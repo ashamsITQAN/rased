@@ -57,7 +57,7 @@
     const r = (x) => Math.round(x * 1000) / 1000;
     items.forEach((it, i) => {
       const prevEnd = i ? items[i - 1].end : 0, gap = it.start - prevEnd, q = gap > 0 && mode !== "reverb" && sil ? sil.around(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
-      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? Math.max(prevEnd, Math.min(it.start, (q[0] + q[1]) / 2)) : prevEnd + gap / 2;   // never inside an item's own times
+      const b = gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : q ? (q[0] + q[1]) / 2 : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
       it.cut_start = r(Math.max(0, b));
       if (i) items[i - 1].cut_end = r(gap <= 0 ? Math.max(items[i - 1].end, it.start) : b);
     });
@@ -97,7 +97,7 @@
     const groups = []; let g = null, prev = null;
     real.forEach((w) => { if (!g || w.back || pause(prev, w)) groups.push((g = [])); g.push(w); prev = w; });
     const ref = (w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.text });
-    return cuts({
+    const doc = cuts({
       riwayah: "hafs_an_asim", ayah_numbering_system: "kufi", time_unit: "second", time_origin: "start_of_audio_file",
       made_by: "tazmin", method: "tool", word_segmentation: WORD_SEGMENTATION, format_version: 2,
       surah_number: o.surah, audio_sha256: o.sha256 || null, audio_file: o.audioFile, reciter_code: o.reciterCode || null,
@@ -114,6 +114,7 @@
       min_pause: s3(o.pauseMs),
       pause_by: sil ? "sound" : "gap",
     }, sil);
+    return sil ? regroup(doc, sil) : doc;
   }
 
   /* toTiers(doc): the three tiers of any format_version 2 file (Munajjam's own too), times in seconds, each in time order. */
@@ -167,6 +168,24 @@
       const f = g.words[0], k = flat.findIndex((w) => w.ayah_number === f.ayah_number && w.word_index === f.word_index && Math.abs(w.start - f.start) < 0.05);
       if (k >= 0) back.add(k);
     });
+    /* where the reader stops, a word ends where its sound ends and the next begins where the sound comes back: the model
+       often carries a word into the silence (an-Nisa 15, سَبِيلًا 0.8 s past the voice), and the cut, in the middle of the
+       silence, would fall inside it. Words inside a sentence keep the model's times. */
+    if (sil) {
+      const all = flat.slice(); if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => { if (w.start != null && w.end != null) all.push(w); });
+      all.sort((x, y) => x.start - y.start);
+      for (let i = 1; i < all.length; i++) {
+        const p = all[i - 1], w = all[i];
+        if (w.start < p.end || !sil.pause(p.end, w.start, minPause, p.start, w.end)) continue;
+        const q = sil.around(p.end, w.start, p.start, w.end);
+        if (q[0] < p.end) p.end = r(Math.max(p.start + 0.02, q[0]));
+        if (q[1] > w.start) w.start = r(Math.min(w.end - 0.02, q[1]));
+      }
+      const span = (x, ws) => { const v = ws.filter((w) => w.start != null && w.end != null); if (v.length) { x.start = r(Math.min(...v.map((w) => w.start))); x.end = r(Math.max(...v.map((w) => w.end))); } };
+      out.ayahs.forEach((a) => span(a, a.words || []));
+      if (out.basmala && out.basmala.words) span(out.basmala, out.basmala.words);
+      out.word_edges = "sound at stops";
+    }
     const groups = []; let g = null;
     flat.forEach((w, i) => {
       if (!g || back.has(i) || (sil ? sil.pause(flat[i - 1].end, w.start, minPause, flat[i - 1].start, w.end) : w.start - flat[i - 1].end >= minPause - 1e-9)) groups.push((g = { back: back.has(i), ws: [] }));
