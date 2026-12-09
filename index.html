@@ -235,7 +235,16 @@ async function mp3Warn(file) {   // a VBR MP3 with no length header (Xing, Info,
 }
 
 // the folder
-const surahOf = (name) => { const m = name.match(/^(\d{1,3})(?!\d)/) || name.match(/(?:^|[_\-\s])(\d{3})\.\w+$/); const n = m ? +m[1] : 0; return n >= 1 && n <= 114 ? n : 0; };
+// the surah of a file: a number at the start (leading zeros allowed: 1, 001, 0100), else one at the end (_036, -036, 036),
+// else the surah's name in the file's name (the longest that fits, so that «النساء» is not taken for «الناس»)
+const norm = (t) => t.replace(/[ً-ٰٟـ]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+const surahOf = (name) => {
+  const base = name.replace(/\.\w+$/, ""), m = base.match(/^\s*0*(\d{1,3})(?!\d)/) || base.match(/(?:^|[_\-\s])0*(\d{1,3})\s*$/), n = m ? +m[1] : 0;
+  if (n >= 1 && n <= 114) return n;
+  const t = norm(base); let best = 0, len = 0;
+  for (let k = 1; k <= 114; k++) { const s = norm(META.surahs[k].name), at = t.indexOf(s); if (s.length > len && at >= 0 && /^$|[\s_-]$/.test(t.slice(at - 1, at)) && /^$|^[\s_-]/.test(t.slice(at + s.length, at + s.length + 1))) { best = k; len = s.length; } }
+  return best;
+};
 async function pick() {
   try { dirHandle = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { return; }
   queue = [];
