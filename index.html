@@ -10,6 +10,7 @@
 <script src="munajjam.js?v=2"></script>
 <script src="editor.js?v=2"></script>
 <script src="review.js?v=2"></script>
+<script src="mp3header.js?v=2"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
@@ -101,6 +102,7 @@
       <button id="one">زمّن الملف</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
+    <div class="row" style="margin-top:10px"><button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
     <p id="eta" class="hint" aria-live="polite"></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
@@ -246,18 +248,11 @@ async function timeFile(file, surah, o, onStep, reopen) {
   return doc;
 }
 
-async function mp3Warn(file) {   // a VBR MP3 with no length header (Xing, Info, VBRI) can play off its times in browsers; a CBR one plays true
+async function mp3Warn(file) {   // what the player will do with this MP3's times (the times themselves come from the sound)
   if (!/\.mp3$/i.test(file.name)) return null;
-  const b = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer()); let o = 0;
-  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) o = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]);
-  const s = String.fromCharCode(...b.subarray(o, Math.min(b.length, o + 4096)));
-  if (/Xing|Info|VBRI/.test(s)) return null;
-  const KB = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], SR = [44100, 48000, 32000], seen = new Set();
-  while (o + 4 < b.length && seen.size < 2) {   // MPEG-1 layer III frames: one bitrate all through is CBR
-    if (b[o] === 0xff && (b[o + 1] & 0xfe) === 0xfa) { const bi = b[o + 2] >> 4, si = (b[o + 2] >> 2) & 3; if (bi > 0 && bi < 15 && si < 3) { seen.add(bi); o += Math.floor((144000 * KB[bi]) / SR[si]) + ((b[o + 2] >> 1) & 1); continue; } }
-    o += 1;
-  }
-  return seen.size < 2 ? null : "ملف MP3 متغيّر المعدّل (VBR) بلا ترويسة طول (Xing/Info/VBRI): الأزمنة حُسبت من الصوت نفسه فهي صحيحة، لكن التشغيل والقفز هنا وفي بعض المتصفحات قد يتأخر أو يتقدم عنها. للمراجعة الدقيقة استعمل WAV، أو أضف الترويسة للملف.";
+  const p = await Mp3Header.probe(file); if (!p) return null;
+  if (!p.header) return p.vbr ? "ملف MP3 متغيّر المعدّل (VBR) بلا ترويسة طول: الأزمنة صحيحة لأنها حُسبت من الصوت، لكن المشغّلات تقدّر مدته وقد يقع القفز فيه بعيدًا عن موضعه. الترويسة («أضف الترويسة لملفات MP3») تصحّح المدة، ويبقى القفز تقريبيًا؛ للدقة استعمل WAV أو MP3 ثابت المعدّل." : "ملف MP3 ثابت المعدّل بلا ترويسة طول: الأزمنة والقفز صحيحان، والترويسة («أضف الترويسة لملفات MP3») تضمن أن تعرف كل المشغّلات مدته.";
+  return p.vbr ? "ملف MP3 متغيّر المعدّل (VBR): الأزمنة صحيحة، لكن القفز في المشغّلات تقريبي (يقع قبل الموضع أو بعده بأجزاء من الثانية). للمراجعة الدقيقة استعمل WAV أو MP3 ثابت المعدّل." : null;
 }
 
 // the folder
@@ -279,7 +274,7 @@ async function pick() {
   if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
   const out = await outDir(false);
   if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) { q.state = "had"; q.note = "مزمّنة من قبل"; }
-  paintQueue(); $("#start").hidden = !queue.length; paintEta();
+  paintQueue(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
   (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
   say(queue.length ? "في المجلد " + AR(queue.length) + " ملفًا صوتيًا. اضغط «ابدأ تزمين المجلد»." : "لم أجد في المجلد ملفات صوتية.");
 }
@@ -336,6 +331,28 @@ async function openEditor(doc, file, save) {
   $("#editor").scrollIntoView({ behavior: "smooth" });
 }
 
+/* A length header (Xing for a variable bitrate, Info for a constant one) for each MP3 of the folder that has none, written
+   as a copy into a subfolder: the frames are not touched, so the samples and the timings stay the same (mp3header.js). The
+   copy is another file, with its own SHA-256: time the copies if they are the files that will be published. */
+async function addHeaders() {
+  if (busy) return; busy = true; $("#hdr").disabled = true;
+  const tally = { Xing: 0, Info: 0, had: 0, bad: 0 }; let out = null;
+  try {
+    for (const q of queue.filter((x) => /\.mp3$/i.test(x.name))) {
+      say("الترويسة: " + q.name);
+      const r = Mp3Header.fix(new Uint8Array(await (await q.h.getFile()).arrayBuffer()));
+      if (r.had) { tally.had += 1; q.note = "فيه ترويسة (" + r.had + ")"; continue; }
+      if (!r.out) { tally.bad += 1; q.note = "لم تُضف الترويسة: " + r.bad; continue; }
+      out = out || await dirHandle.getDirectoryHandle("mp3_بترويسة", { create: true });
+      const w = await (await out.getFileHandle(q.name, { create: true })).createWritable(); await w.write(r.out); await w.close();
+      tally[r.vbr ? "Xing" : "Info"] += 1; q.note = "✓ نسخة بترويسة " + (r.vbr ? "Xing (متغيّر المعدّل: القفز تقريبي)" : "Info (ثابت المعدّل)");
+      paintQueue();
+    }
+    say("الترويسة: أُضيفت لـ" + AR(tally.Xing + tally.Info) + " ملف" + (tally.Xing ? " (" + AR(tally.Xing) + " متغيّر المعدّل)" : "") + "، و" + AR(tally.had) + " فيها ترويسة من قبل" + (tally.bad ? "، و" + AR(tally.bad) + " تعذّرت" : "") + (tally.Xing + tally.Info ? ". النسخ في المجلد الفرعي «mp3_بترويسة»." : "."));
+  } catch (e) { console.error(e); say(qlSay(e)); }
+  finally { busy = false; $("#hdr").disabled = false; paintQueue(); }
+}
+
 // one file
 async function one() {
   const file = $("#file").files[0], surah = +$("#surah").value; if (!file) { say("اختر الملف أولًا."); return; }
@@ -361,6 +378,7 @@ async function openForReview() {
     openEditor(doc, await ah.getFile(), async (d) => { const w = await jh.createWritable(); await w.write(JSON.stringify(d, null, 1)); await w.close(); });
   } catch (e) { if (e.name !== "AbortError") say("تعذّر فتح الملف: " + e.message); }
 }
+$("#hdr").onclick = addHeaders;
 $("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one; $("#openrev").onclick = openForReview;
 $("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };
 $("#rv").onchange = $("#skip").onchange = () => paintEta();
