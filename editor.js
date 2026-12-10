@@ -65,7 +65,7 @@
     const rv = el("div", { class: "ed-rv" });
     const go = (f) => () => { dlg.close(); f(); };
     function dlgCount() {
-      const n = ((RV && RV.places) || []).length, q = (S.doc.doubts || []).length, a = (S.doc.repeats_added || []).filter((x) => x.by === "auto").length;
+      const n = ((RV && RV.places) || []).length, q = (S.doc.doubts || []).length, a = (S.doc.repeats_added || []).filter((x) => x.by !== "hand").length;
       dlgBtn.textContent = "⚑ المراجعة " + AR(n) + " · ⏸ للسماع " + AR(q) + " · ↺ آليًا " + AR(a);
     }
     function paintRv() {
@@ -87,12 +87,13 @@
         fd.append(el("div", { class: "ed-dq" }, listen, add));
       });
       // the goings back the tool added itself: to hear, and to move their ↺ mark on the wave if it is not in place
-      const AU = (S.doc.repeats_added || []).filter((x) => x.by === "auto");
+      const AU = (S.doc.repeats_added || []).filter((x) => x.by !== "hand");
       if (AU.length) {
-        const fa = sec("↺ إعادات أضافها البرنامج", AU.length);
-        fa.append(el("p", { class: "hint" }, "اتفق فيها مقياسان على الكلمة التي رجع إليها القارئ: أيّ قراءة يوافقها النموذج أكثر، وأيّها تستغرق مدة المقطع نفسها. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));
+        const fa = sec("↺ إعادات أضافها البرنامج أو صحّحها", AU.length);
+        fa.append(el("p", { class: "hint" }, "«أُضيفت»: سكتة داخل كلمة اتفق فيها مقياسان على كلمة الرجوع. «صُحّحت» أو «حُذفت»: إعادة رصدها التزمين، ثم نظر البرنامج في المقطع وحده فوجد قراءة أخرى يوافقها النموذج أكثر. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));
         AU.forEach((x) => fa.append(el("button", { class: "ed-ay", onclick: go(() => { const gi = items("groups").findIndex((g) => g.rep && Math.abs(g.start - x.at) < 0.3); if (gi >= 0) { S.sel = { k: "groups", i: gi }; setActive("groups"); paintDetail(); } seek(Math.max(0, x.at - 2)); audio.play(); }) },
-          el("span", { class: "n" }, "↺ آية " + AR(x.restart.ayah_number)), el("span", { class: "tx" }, "رجع إلى «" + x.restart.word + "» (" + AR(x.words) + (x.words > 2 && x.words <= 10 ? " كلمات" : " كلمة") + ")"), el("span", { class: "t" }, clock(x.at)))));
+          el("span", { class: "n" }, (x.restart ? "↺ " : "✕ ") + "آية " + AR(x.inside.ayah_number)),
+          el("span", { class: "tx" }, x.by === "recheck" ? (x.restart ? "صُحّحت: رجع إلى «" + x.restart.word + "»" : "حُذفت: لا إعادة هنا") + (x.was ? " (كانت من «" + x.was.word + "»)" : " (لم تكن)") : "أُضيفت: رجع إلى «" + x.restart.word + "» (" + AR(x.words) + (x.words > 2 && x.words <= 10 ? " كلمات" : " كلمة") + ")"), el("span", { class: "t" }, clock(x.at)))));
       }
       if (RV && RV.engine) {
         const why = {}; (RV.not_checked || []).forEach((x) => { (why[x.why] = why[x.why] || []).push(AR(x.ayah_number)); });

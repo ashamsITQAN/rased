@@ -280,7 +280,9 @@ async function timeFile(file, surah, o, onStep, reopen) {
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file, null, reopen);
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
-  doc = await autoRepeats(doc, file, Munajjam.silences(levels), audio, (t) => onStep(t, 1));
+  const silAll = Munajjam.silences(levels);
+  doc = await recheckBacks(doc, file, silAll, audio, (t) => onStep(t, 1));
+  doc = await autoRepeats(doc, file, silAll, audio, (t) => onStep(t, 1));
   if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=2", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }
@@ -423,6 +425,68 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   const all = js.map((j, k) => ({ word: before[j].word, n: seqs[k].length, score: Math.round(res[k].score), len: +len[k].toFixed(2), aligned: ok(k) ? +(res[k].times[seqs[k].length - 1][1] - t0).toFixed(2) : null }));
   return { all, stretch: +stretch.toFixed(2), seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0] };
 }
+/* recheckBacks: a second look at every going back the timing found (Ahmad, 10 Dec, at-Tawba: the timing head went back at
+   2-3 where the sheikh did not, and to تُرَدُّونَ at 94 where he went back to ثُمَّ). For each sentence that begins with
+   one, the stretch from its start to its end is aligned again on its own, as each reading it may be: no going back at all
+   (the words after the stop), or a going back to one of the 15 words before the stop; the reading the timing head fits
+   best is kept (Ahmad's ears at at-Tawba 2-3, 4, 16, 94: right at all four, where the measure of lengths missed 16).
+   The stretch begins at the last stop before it: a going back comes after a stop (Ahmad), and one the timing placed with
+   no stop before it was caught late or was never there. */
+async function recheckBacks(doc, file, sil, audio, onStep) {
+  if (!sil) return doc;
+  const dq = Math.min(doc.min_pause || 0.3, 0.3), ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+  const fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
+  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
+  // each sentence that begins a going back, to the end of the first sentence from it that ends in a word read for the first
+  // time: the reading has gone on past the words read again (al-Maida 32 and 76, Ahmad: «يدمج كل الكلمات المعادة ويجعلها في
+  // زمن أول كلمة»: the sentence ended inside the going back, and the words read again were squeezed into it)
+  const G = doc.breath_groups || [], f0 = flatOf(doc), spans = [];
+  G.forEach((g, gi) => { if (!g.is_repetition) return; let e = g.end_time;
+    for (let h = gi; h < G.length; h++) { const ws = f0.filter((w) => w.start >= G[h].start_time - 0.02 && w.start < G[h].end_time + 0.02); e = G[h].end_time; if (ws.length && !ws[ws.length - 1].is_repetition) break; }
+    spans.push([g.start_time, e]); });
+  const log = []; let covered = -1;
+  for (const [i, [t0, t1]] of spans.entries()) {
+    if (t0 < covered) continue;
+    if (onStep) onStep("مراجعة الإعادة " + AR(i + 1) + " من " + AR(spans.length) + "…");
+    try {
+      const flat = flatOf(doc);
+      const text = flat.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
+      const ti = (w) => text.findIndex((x) => x.ayah_number === w.ayah_number && x.word_index === w.word_index);
+      // the stretch begins where the last silence before the going back ends: just before it, or, where the timing put it with
+      // none before it (caught late, at-Tawba 16 and 94, or never there), at the stop the reading truly went on or back from
+      const q = sil.quiet(t0 - 30, t0 + 0.02, dq).pop(); if (!q) continue;
+      const s0 = Math.min(q[1], t0);
+      const k0 = flat.findIndex((w) => w.start >= s0 - 0.02); if (k0 <= 0) continue;
+      let k = k0 - 1; while (k >= 0 && flat[k].is_repetition) k -= 1; if (k < 0) continue;
+      const P = flat[k], inG = flat.filter((w) => w.start >= s0 - 0.02 && w.start < t1), L = inG[inG.length - 1], first = inG.find((w) => w.is_repetition) || inG[0];
+      const pT = ti(P), lT = ti(L); if (pT < 0 || lT < pT || fx(first)) continue;
+      const F = text.slice(pT + 1, lT + 1), no = (n) => Array(n).fill(false), yes = (n) => Array(n).fill(true);
+      // the readings: none going back; going back at the stop to one of the 15 words before it; or going back after a word of
+      // the stretch that a silence follows before the next word read the first time, to one of the 15 words up to it
+      const cands = []; if (F.length) cands.push({ back: null, after: P, seq: F, rep: no(F.length) });
+      const backs = (upto, head, tail, after) => upto.forEach((w, j) => { const ch = upto.slice(j); if (ch.some(fx)) return;
+        cands.push({ back: w, after, seq: head.concat(ch, tail), rep: no(head.length).concat(yes(ch.length), no(tail.length)) }); });
+      backs(text.slice(Math.max(0, pT - 14), pT + 1), [], F, P);
+      F.forEach((f, j) => { if (j === F.length - 1 || !sil.quiet(f.end, F[j + 1].start, dq).length) return;
+        backs(text.slice(Math.max(0, pT + 1 + j - 14), pT + 2 + j), F.slice(0, j + 1), F.slice(j + 1), f); });
+      const res = await alignStretch(file, doc.surah_number, !!doc.basmala, cands.map((c) => c.seq.map(ref)), s0, t1, audio);
+      let b = -1; res.forEach((r, c) => { if (r.times.every((t) => t && t[1] > t[0]) && (b < 0 || r.score > res[b].score)) b = c; });
+      if (b < 0) continue;
+      covered = t1;
+      const C = cands[b], was = first.is_repetition ? first : null, now = C.back, nb = C.rep.filter(Boolean).length;
+      const words = C.seq.map((w, j) => Object.assign(ref(w), { start: res[b].times[j][0], end: res[b].times[j][1], is_repetition: C.rep[j] }));
+      // the same going back: its words take their times from this look too (the timing head over the whole surah can put
+      // them all in one word's time: at-Tawba 16, مِن and دُونِ 0.06 s each, Ahmad), unless they are already where it puts them
+      const same = was && now && was.ayah_number === now.ayah_number && was.word_index === now.word_index;
+      if (same && words.every((w, j) => { const o = inG[j]; return o && o.ayah_number === w.ayah_number && o.word_index === w.word_index && !!o.is_repetition === w.is_repetition && Math.abs(o.start - w.start) < 0.03 && Math.abs(o.end - w.end) < 0.03; })) continue;
+      const nd = Munajjam.replaceStretch(doc, s0, t1, words); if (!nd) continue;
+      if (!same) nd.repeats_added = (nd.repeats_added || []).concat([{ by: "recheck", at: Math.round((words.find((w) => w.is_repetition) || words[0]).start * 1000) / 1000, restart: now ? ref(now) : null, was: was ? ref(was) : null, words: nb, inside: ref(C.after) }]);
+      doc = nd; log.push([t0, was && was.word, now && now.word, same]);
+    } catch (e) { console.warn("[tazmin] recheckBacks", t0, e); }
+  }
+  window.__recheckLog = log;   // for checks in the browser
+  return log.length ? Munajjam.regroup(doc, sil) : doc;
+}
 /* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); the
    others stay places to listen to. */
 async function autoRepeats(doc, file, sil, audio, onStep) {
@@ -473,6 +537,7 @@ async function recutAll() {
       const mp = opts().pauseMs / 1000, same = Math.abs((doc.min_pause || 0.3) - mp) < 1e-9;
       let nd = Munajjam.regroup(same ? doc : Object.assign({}, doc, { min_pause: mp, word_edges: undefined }), sil);
       // the places to listen to where the going back is clear are added as it (with the model)
+      if ((nd.breath_groups || []).some((g) => g.is_repetition)) { try { await ready(); nd = await recheckBacks(nd, await ah.getFile(), sil, audio, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t)); } catch (e) { console.warn("[tazmin] recheckBacks", e); } }
       if ((nd.doubts || []).length) { try { await ready(); nd = await autoRepeats(nd, await ah.getFile(), sil, audio, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t)); } catch (e) { console.warn("[tazmin] autoRepeats", e); } }
       keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
       let kept = false; try { await keep.getFileHandle(nm); kept = true; } catch (e) {}   // the first copy kept is the one before any of this

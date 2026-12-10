@@ -331,6 +331,27 @@
      the opening letters, the first word of these ayat. A going back into them is never timed, listed or added. */
   const LETTERS = new Set(["2:1", "3:1", "7:1", "10:1", "11:1", "12:1", "13:1", "14:1", "15:1", "19:1", "20:1", "26:1", "27:1", "28:1", "29:1", "30:1", "31:1", "32:1", "36:1", "38:1", "40:1", "41:1", "42:1", "42:2", "43:1", "44:1", "45:1", "46:1", "50:1", "68:1"]);
   const fixedWord = (surah, ayah, index) => ayah === 0 || (index === 1 && LETTERS.has(surah + ":" + ayah));
-  const api = { fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  /* replaceStretch(doc, t0, t1, words): the words read from t0 to t1 seconds, as a second look at them gave them (the page's
+     recheck of a going back): every word that began in the stretch is taken away and these put in, each { ayah_number,
+     word_index, word, start, end, is_repetition }; the ayat they touch take their span from their words again, and the
+     sentence that began at t0 begins a going back only if the first of them is read again. The sentences are made again by
+     regroup. Returns null, changing nothing, when the words read for the first time would not be the same ones. */
+  function replaceStretch(doc, t0, t1, words) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (v) => Math.round(v * 1000) / 1000, inS = (w) => w.start != null && w.start >= t0 - 0.02 && w.start < t1;
+    const key = (w) => w.ayah_number + ":" + w.word_index, had = [];
+    out.ayahs.forEach((a) => a.words.forEach((w) => { if (inS(w) && !w.is_repetition) had.push(a.ayah_number + ":" + w.word_index); }));
+    const firsts = words.filter((w) => !w.is_repetition).map(key);
+    if (had.slice().sort().join() !== firsts.slice().sort().join()) return null;
+    const touched = new Set();
+    out.ayahs.forEach((a) => { const n = a.words.length; a.words = a.words.filter((w) => !inS(w)); if (a.words.length !== n) touched.add(a.ayah_number); });
+    words.forEach((w) => { const A = out.ayahs.find((a) => a.ayah_number === w.ayah_number); if (!A) return; touched.add(A.ayah_number);
+      A.words.push({ word: w.word, start: r(w.start), end: r(w.end), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: !!w.is_repetition }); A.words.sort((p, q) => p.start - q.start); });
+    out.ayahs.forEach((a) => { if (!touched.has(a.ayah_number) || !a.words.length) return; a.start = r(Math.min(...a.words.map((w) => w.start))); a.end = r(Math.max(...a.words.map((w) => w.end))); });
+    // the sentences that began in the stretch: only the first may begin a going back, and only if its first word is read again
+    const gs = (out.breath_groups || []).filter((g) => g.start_time >= t0 - 0.05 && g.start_time < t1);
+    gs.forEach((g, i) => { g.is_repetition = !i && !!(words[0] && words[0].is_repetition); g.words = []; });
+    return out;
+  }
+  const api = { replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
