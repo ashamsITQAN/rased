@@ -312,6 +312,10 @@ const STAGES = [
   { key: "edges", v: 1, name: "بدايات الإعادات من الصوت" },
   // the time between two words of one sentence given to the word whose letter holds it (Ahmad, 10 Dec: «صاحب الحرف»)
   { key: "gaps", v: 1, name: "سدّ الفجوات بين الكلمات" },
+  // the places to listen to on the words as they end (a gap given to a word can bring a silence inside it), each heard as in
+  // auto; one where the timing head reads the word itself after the silence, no going back, leaves them (Ahmad, 11 Dec,
+  // al-Husary's teaching mushaf: «سكت مضاف قبل كلمة أو بعد كلمة»). Nothing else moves, so a file already timed keeps its times
+  { key: "heard", v: 1, name: "السماع الأخير للسكتات داخل الكلمات" },
 ];
 const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
 function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
@@ -334,9 +338,10 @@ async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
     d = Munajjam.regroup(same ? d : Object.assign({}, d, { min_pause: mp }), sil); mark("sentences");
   }
   if (from <= 2) { if ((d.breath_groups || []).some((g) => g.is_repetition)) { await ready(); d = await recheckBacks(d, await getFile(), sil, audio, onStep); } mark("recheck"); }
-  if (from <= 3) { if ((d.doubts || []).length) { await ready(); d = await autoRepeats(d, await getFile(), sil, audio, onStep); } mark("auto"); }
+  if (from <= 3) { d = await autoRepeats(d, getFile, sil, audio, onStep); mark("auto"); }
   if (from <= 4) { d = Munajjam.regroup(d, sil); mark("edges"); }
   if (from <= 5) { d = Munajjam.closeGaps(d, sil, doc.hand_spans); mark("gaps"); }
+  if (from <= 6) { d = await autoRepeats(d, getFile, sil, audio, onStep); mark("heard"); }
   // the places the reviewer changed by hand stay as the reviewer left them
   if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
   return d;
@@ -451,7 +456,10 @@ async function pick() {
     q.state = "had"; q.note = "مزمّنة من قبل";
     try {
       const doc = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text()), i = lacking(doc, opts().pauseMs);
-      if (i === 0) { q.state = "wait"; q.redo = true; q.note = "زُمّنت قبل آخر تحسين لأزمنة الكلمات؛ " + ((doc.hand_spans || []).length ? "المواضع التي عدّلتها بيدك تبقى، و" : "") + "النسخة القديمة تُحفظ"; }
+      // words 2 to 3 is the isti'adha alone: a recording that does not begin with it times the same, so the opening is heard first
+      const op = i === 0 && (doc.stages || {}).words === 2, j = op ? lacking(Object.assign({}, doc, { stages: Object.assign({}, doc.stages, { words: 3 }) }), opts().pauseMs) : i;
+      if (op && !byHand(doc)) { q.state = "old"; q.opening = true; q.from = j < 0 ? STAGES.length : j; q.note = "تنقصها: فحص الاستعاذة في أولها" + (j < 0 ? "" : "، " + stageNames(j)); }
+      else if (i === 0) { q.state = "wait"; q.redo = true; q.note = "زُمّنت قبل آخر تحسين لأزمنة الكلمات؛ " + ((doc.hand_spans || []).length ? "المواضع التي عدّلتها بيدك تبقى، و" : "") + "النسخة القديمة تُحفظ"; }
       else if (i > 0 && byHand(doc)) q.hand = true, q.note = "عدّلتها بيدك، فلم تُكمَل وحدها كي لا تضيع تعديلاتك. تنقصها: " + stageNames(i);
       else if (i > 0) { q.state = "old"; q.from = i; q.note = "تنقصها: " + stageNames(i); }
     } catch (e) { console.warn("[tazmin] stages", q.name, e); }
@@ -513,9 +521,14 @@ async function runQueue(onlyOld) {
   let n = 0; prog("#total", 0); const run0 = performance.now(), ticker = setInterval(() => paintEta(run0), 5000); paintEta(run0);
   for (const q of todo) {
     if (cancelled) break;
-    const fin = q.state === "old" && skip;
+    let fin = q.state === "old" && skip;
     q.state = "run"; q.finishing = fin; q.note = fin ? "تُكمَل مراحلها" : ""; paintQueue(); const t0 = performance.now();
     try {
+      if (fin && q.opening) {
+        say(META.surahs[q.surah].name + " — فحص الاستعاذة في أولها…");
+        const d0 = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text());
+        if (await istiadhaIn(d0, await q.h.getFile())) { fin = false; q.finishing = false; q.opening = false; q.redo = true; q.note = "في أولها استعاذة: تُزمَّن من جديد"; paintQueue(); }
+      }
       if (fin) { const d = await finishFile(q, out, o); q.state = "done"; q.finishing = false; q.note = "✓ أُكملت مراحلها: " + AR(d.total_breath_groups) + " جملة، " + AR(d.total_repetitions) + " رجوع — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث"; n += 1; prog("#total", n / todo.length); paintQueue(); continue; }
       const file = await q.h.getFile();
       if (q.len == null) q.len = await lengthOf(file);
@@ -548,6 +561,7 @@ async function finishFile(q, out, o) {
   const audio = await TazminAudio.openAudio(await q.h.getFile(), () => q.h.getFile());
   const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks((p) => { step("قراءة الصوت " + AR(Math.round(p * 100)) + "٪"); prog("#prog", p); })));
   if (!sil) throw Object.assign(new Error("الصوت قصير جدًا"), { code: "short" });
+  if (q.opening && (doc.stages || {}).words === 2) doc.stages = Object.assign({}, doc.stages, { words: 3 });   // no isti'adha in it (istiadhaIn)
   const nd = await finishStages(doc, Math.max(1, q.from || 1), () => q.h.getFile(), audio, sil, o.pauseMs, step);
   await keepOld(out, outFile(q.surah), doc);
   const w = await fh.createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
@@ -694,22 +708,51 @@ async function recheckBacks(doc, file, sil, audio, onStep) {
    at-Tawba 16 and al-Anfal 26 (until 10 Dec both measures had to agree, and al-Anfal 26 stayed a place to listen to). When
    it fits best with no going back (the word itself read once after the silence: an-Nisa 74, 81, 91), at the first word
    of an ayah that is the stop at the ayah's end (Munajjam.ayahStop); elsewhere it stays a place to listen to. */
-async function autoRepeats(doc, file, sil, audio, onStep) {
+async function autoRepeats(doc, getFile, sil, audio, onStep) {
   if (!sil) return doc;
-  const list = (doc.doubts || []).slice();
-  for (const [i, d] of list.entries()) {
-    if (onStep) onStep("إعادة محتملة " + AR(i + 1) + " من " + AR(list.length) + ": آية " + AR(d.ayah_number) + "…");
+  // the places as the words are now, each looked at once (one moved by what is done at another is found again); nothing
+  // moves but what a going back or an ayah's stop moves
+  const seen = new Set(), key = (d) => d.ayah_number + ":" + d.word_index + ":" + d.quiet[0]; let file = null, n = 0;
+  for (;;) {
+    const d = Munajjam.doubtsOf(doc, sil).find((x) => !seen.has(key(x))); if (!d || n > 1000) break;
+    seen.add(key(d)); n += 1;
+    if (onStep) onStep("إعادة محتملة " + AR(n) + ": آية " + AR(d.ayah_number) + "…");
     if ((doc.hand_spans || []).some(([x, y]) => d.end > x && d.start < y)) continue;   // a place changed by hand
     try {
+      if (!file) { await ready(); file = await getFile(); }
       const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
       // the reading the timing head fits best (al-Anfal 26, Ahmad: back to فَآوَاكُمْ, -41 against -83, where the lengths
       // picked وَأَيَّدَكُم); read again from the word itself is the word read once after the silence: no going back
       const self = f && f.byScore.ayah_number === d.ayah_number && f.byScore.word_index === d.word_index;
       if (f && !self) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
-      else doc = Munajjam.ayahStop(doc, d, sil) || doc;   // at an ayah's first word: the stop at the ayah's end (an-Nisa 74)
+      // at an ayah's first word: the stop at the ayah's end (an-Nisa 74); elsewhere the silence is the word's own
+      else if (f) doc = Munajjam.ayahStop(doc, d, sil) || Munajjam.noGoingBack(doc, d);
     } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
   }
+  doc.doubts = Munajjam.doubtsOf(doc, sil);
   return doc;
+}
+/* istiadhaIn(doc, file): whether a file timed before the isti'adha had its place (words 2) begins with it. Timed so, the
+   isti'adha took the basmala's place (Badr al-Turki: the basmala 0.1-4.5 s, the first ayah squeezed after it), and a
+   recording without it was timed as now (al-Husary's teaching mushaf: the basmala at 1 s, every surah). The stretch the file
+   gives the basmala (or, with none, its first sentence) is aligned as those words, as the isti'adha, and as the isti'adha and
+   those words (Badr's Sad: the basmala given 1.2-10.9 s, both in it); the reading the timing head fits best tells (measured:
+   see docs/HANDOFF.md). With the isti'adha the surah is timed again; without, it is kept. */
+async function istiadhaIn(doc, file) {
+  await ready();
+  const ref = (w, a) => ({ ayah_number: a == null ? w.ayah_number : a, word_index: w.word_index, word: w.word });
+  let t0, t1, seq;
+  if (doc.basmala && (doc.basmala.words || []).length) { t0 = doc.basmala.start; t1 = doc.basmala.end; seq = doc.basmala.words.map((w) => ref(w, 0)); }
+  else {
+    const g = (doc.breath_groups || [])[0]; if (!g) return true;
+    const ws = []; doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null && !w.is_repetition && w.start >= g.start_time - 0.02 && w.end <= g.end_time + 0.02) ws.push(w); }));
+    t0 = g.start_time; t1 = g.end_time; seq = ws.sort((p, q) => p.start - q.start).map((w) => ref(w));
+  }
+  if (!seq.length || !(t1 > t0)) return true;
+  const ist = [1, 2, 3, 4, 5].map((i) => ({ ayah_number: -1, word_index: i, word: "" }));
+  const [a, b, c] = await alignStretch(file, doc.surah_number, !!doc.basmala, [seq, ist, ist.concat(seq)], t0, t1);
+  if (!isFinite(a.score)) return true;   // not heard: timed again, as before
+  return Math.max(b.score, c.score) > a.score;
 }
 async function openEditor(doc, file, save) {
   if (editor && editor.isDirty() && !confirm("في المراجعة المفتوحة تعديلات لم تُحفظ. أتركها؟")) return;

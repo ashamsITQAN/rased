@@ -179,6 +179,17 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const o = mj.ayahStop(d, q, sil), w = (x, a, i) => x.ayahs.find((y) => y.ayah_number === a).words.find((y) => y.word_index === i);
   if (!o || w(o, 1, 2).end !== 2.3 || w(o, 2, 1).start !== 3.2 || o.breath_groups.length !== 2 || o.ayahs[1].start !== 3.2 || (o.ayah_stops || []).length !== 1) fails.push("munajjam ayahStop: " + JSON.stringify(o && o.breath_groups.map((g) => [g.start_time, g.end_time])));
   if (mj.ayahStop(d, Object.assign({}, q, { ayah_number: 2, word_index: 2, word: "d", start: 4, end: 5 }), sil)) fails.push("munajjam ayahStop moved a place inside an ayah");
+  // a silence the timing head heard as the word's own (no going back after it: al-Husary's teaching mushaf, «الْحَقِّ ۚ»):
+  // out of the places to listen to, and still out when the sentences are made again; nothing moved
+  const g0 = mj.regroup(d, sil), dq = (g0.doubts || []).find((x) => x.ayah_number === 2 && x.word_index === 1);
+  if (!dq) fails.push("munajjam regroup: no place to listen to at the silence inside c");
+  else {
+    const ng = mj.regroup(mj.noGoingBack(g0, dq), sil);
+    if ((ng.doubts || []).length || (ng.no_going_back || []).length !== 1 || w(ng, 2, 1).start !== w(g0, 2, 1).start || w(ng, 2, 1).end !== w(g0, 2, 1).end) fails.push("munajjam noGoingBack: " + JSON.stringify([ng.doubts, w(ng, 2, 1)]));
+    // the same word read again holds its own silence: still a place to listen to
+    const rp = JSON.parse(JSON.stringify(mj.noGoingBack(g0, dq))); rp.ayahs[1].words[0].is_repetition = true;
+    if (!(mj.regroup(rp, sil).doubts || []).length) fails.push("munajjam noGoingBack hid a silence in a word read again");
+  }
   // a dip of 20 ms in the gap does not hide the silence just before it (an-Nisa 168-169)
   const lv2 = new Float32Array(600).fill(-6); for (let i = 300; i < 368; i++) lv2[i] = -120; lv2[370] = -120; lv2[371] = -120; for (let i = 0; i < 20; i++) lv2[i] = -120;
   if (!mj.silences(lv2).pause(3.7, 3.78, 0.3, 2, 5)) fails.push("munajjam pause: a dip of 20 ms in the gap hid the silence beside it");

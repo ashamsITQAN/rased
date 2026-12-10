@@ -298,11 +298,7 @@
     // places to listen to: a silence of min_pause or more inside one word's time, with its sound on both sides. Fluent
     // recitation has none: the reciter stopped and began again, and the model gave the going back to that word
     // (at-Tawba 4:13 and 37:19, Badr al-Turki). The timings there are not trusted; nothing is moved.
-    const dq = Math.min(minPause, 0.3);   // (a long min_pause, at-Tawba timed at 1 s, does not hide them)
-    const basW = new Set((out.basmala && out.basmala.words) || []);
-    if (sil) out.doubts = all.filter((w) => !basW.has(w) && !fixedWord(out.surah_number, w.ayah_number, w.word_index)).map((w) => [w, sil.longest(w.start, w.end)])
-      .filter(([w, q]) => q && q[1] - q[0] >= dq - 1e-9 && q[0] - w.start >= 0.25 && w.end - q[1] >= 0.25)
-      .map(([w, q]) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end, quiet: [r(q[0]), r(q[1])] }));
+    if (sil) out.doubts = doubtsOf(out, sil);
     return cuts(out, sil);
   }
   /* gapOwner(a, b): which of two words read on in one breath holds the sound between them, by the letter that makes it (Ahmad,
@@ -351,6 +347,31 @@
     out.gaps_closed = { to_first: n.a, to_second: n.b, halved: n.both, seconds: r(secs) };
     return cuts(out, sil);
   }
+  /* doubtsOf(doc, sil): the places to listen to of the words as they are, nothing moved (regroup finds them so too) */
+  function doubtsOf(doc, sil) {
+    if (!sil) return doc.doubts || [];
+    const r = (x) => Math.round(x * 1000) / 1000, dq = Math.min(doc.min_pause || 0.3, 0.3);   // (a long min_pause, at-Tawba timed at 1 s, does not hide them)
+    const all = []; doc.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) all.push(w); }));
+    return all.sort((x, y) => x.start - y.start).filter((w) => !fixedWord(doc.surah_number, w.ayah_number, w.word_index)).map((w) => [w, sil.longest(w.start, w.end)])
+      .filter(([w, q]) => q && q[1] - q[0] >= dq - 1e-9 && q[0] - w.start >= 0.25 && w.end - q[1] >= 0.25)
+      .filter(([w, q]) => !heard(doc, w, q))
+      .map(([w, q]) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end, quiet: [r(q[0]), r(q[1])] }));
+  }
+  /* noGoingBack(doc, d): a place to listen to (d) where the timing head, heard on the stretch after the silence, reads the
+     word itself once with no going back (index.html autoRepeats). It is not a going back left out: it leaves the places to
+     listen to, and stays out of them whenever the sentences are made again (no_going_back). Nothing is moved: the silence is
+     the word's (Ahmad, 11 Dec, al-Husary's teaching mushaf: «كلها فيما قمت بمراجعته بنفسي سكت مضاف قبل كلمة أو بعد كلمة»; in
+     its first 29 surahs 211 places, and the file of the same surahs he corrected by hand in Munajjam has a going back at 5
+     of them only, each beside a word the timing already has read again. Most are the hold of a doubled letter or a qalqala at
+     a stop, «الْحَقِّ ۚ», «الْمُتَّقِينَ», «حَتَّىٰ», or the recording's hiss at the edge of a word). */
+  function noGoingBack(doc, d) {
+    const out = JSON.parse(JSON.stringify(doc));
+    out.no_going_back = (out.no_going_back || []).concat([{ ayah_number: d.ayah_number, word_index: d.word_index, word: d.word, quiet: d.quiet.slice() }]);
+    out.doubts = (out.doubts || []).filter((x) => !(x.ayah_number === d.ayah_number && x.word_index === d.word_index && x.quiet[0] === d.quiet[0]));
+    return out;
+  }
+  // a silence the timing head heard as no going back (no_going_back), in the same word read the first time
+  function heard(doc, w, q) { return !w.is_repetition && (doc.no_going_back || []).some((x) => x.ayah_number === w.ayah_number && x.word_index === w.word_index && x.quiet[0] < q[1] && x.quiet[1] > q[0]); }
   /* ayahStop(doc, d, sil): a place to listen to (d, a doubt) at the first word of an ayah, read on in one sentence with the
      last word of the ayah before, where no going back was found: the silence is the stop at the ayah's end, and the sound
      before it the end of that last word, held (Ahmad, 10 Dec, an-Nisa 74, 81 and 91, Badr al-Turki: «ضم فيها السكت بين
@@ -498,6 +519,6 @@
     const kept = t.split(" ").filter((w) => !COPY_WORDS.has(w.toLowerCase()) && !/^[\d٠-٩.\-–]+$/.test(w) && !/^\d+k(bps)?$/i.test(w));
     return /[A-Za-zء-ي]/.test(kept.join("")) ? kept.join(" ") : "";
   }
-  const api = { reciterOf, fitStop, ayahStop, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { reciterOf, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

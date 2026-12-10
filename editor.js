@@ -87,7 +87,9 @@
       // the places to listen to (munajjam.js regroup): a silence inside one word's time, where a going back was not timed
       const DQ = S.doc.doubts || [];
       const fd = sec("⏸ إعادات محتملة لم تُضف", DQ.length);
-      fd.append(el("p", { class: "hint" }, DQ.length ? "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت، ولم يجد النموذج بعدها رجوعًا. على الموجة بالأحمر وعليها ⏸. استمع: إن كان القارئ رجع فاضغط «↺ أضف إعادة»، وإن كانت سكتة بين كلمتين فافصل الحدّ بزر «✂» واسحبه." : "لا شيء."));
+      const NG = (S.doc.no_going_back || []).length;
+      fd.append(el("p", { class: "hint" }, (DQ.length ? "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت، ولم يحكم فيها النموذج (موضع عدّلته بيدك، أو لم تُطابَق قراءة بعد السكتة). على الموجة بالأحمر وعليها ⏸. استمع: إن كان القارئ رجع فاضغط «↺ أضف إعادة»، وإن كانت سكتة بين كلمتين فافصل الحدّ بزر «✂» واسحبه." : "لا شيء.") +
+        (NG ? " وليست هنا " + AR(NG) + " سكتة داخل كلمة قرأ النموذج بعدها الكلمة نفسها بلا رجوع (إمساك حرف مشدد أو قلقلة عند الوقف، أو وشيش التسجيل على طرف الكلمة)." : "")));
       DQ.forEach((d) => {
         const listen = el("button", { class: "ed-ay", onclick: go(() => {
           const i = wordOf(d); if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
