@@ -143,7 +143,7 @@
     <div class="ed-dlg-h"><h2 id="qdlg-h">سور المجلد</h2><button id="qclose" aria-label="أغلق">✕</button></div>
     <div class="row qtools">
       <input id="qfind" type="search" placeholder="ابحث باسم السورة أو رقمها" style="width:auto;flex:1;min-width:180px">
-      <select id="qfilter" style="width:auto"><option value="">كل السور</option><option value="todo">لم تُزمَّن</option><option value="old">تنقصها مراحل</option><option value="hand">عدّلتها بيدك</option><option value="done">مكتملة</option><option value="err">فيها خطأ</option></select>
+      <select id="qfilter" style="width:auto"><option value="">كل السور</option><option value="todo">لم تُزمَّن</option><option value="redo">تُزمَّن من جديد</option><option value="old">تنقصها مراحل</option><option value="hand">عدّلتها بيدك</option><option value="done">مكتملة</option><option value="err">فيها خطأ</option></select>
     </div>
     <div id="queue"></div>
   </dialog>
@@ -271,7 +271,9 @@ async function plan(surah, basmala) {   // the expected units of the surah, ayah
    sentences (and all after them) be done again. A file edited by hand (method "+manual") is never finished by itself: its
    edits would be lost; the recompute button still does it, keeping the old copy. */
 const STAGES = [
-  { key: "words", v: 1, name: "أزمنة الكلمات" },
+  // 2: a going back only at a stop, and never into the basmala or the opening letters (10 Dec, 05eb9cd); the files timed
+  // before it (Badr's mushaf, timed while the tool changed, Ahmad: «أعد العمل على المصحف كله») are timed again
+  { key: "words", v: 2, name: "أزمنة الكلمات" },
   { key: "sentences", v: 1, name: "الجمل والقص" },
   { key: "recheck", v: 1, name: "مراجعة الإعادات" },
   { key: "auto", v: 1, name: "الإعادات التي فاتت النموذج" },
@@ -386,7 +388,7 @@ async function pick() {
     q.state = "had"; q.note = "مزمّنة من قبل";
     try {
       const doc = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text()), i = lacking(doc, opts().pauseMs);
-      if (i === 0) { q.state = "wait"; q.note = "تُزمَّن من جديد: تحسّنت طريقة أزمنة الكلمات"; }
+      if (i === 0) { q.state = "wait"; q.redo = true; q.note = "زُمّنت قبل آخر تحسين لأزمنة الكلمات؛ " + ((doc.hand_spans || []).length ? "المواضع التي عدّلتها بيدك تبقى، و" : "") + "النسخة القديمة تُحفظ"; }
       else if (i > 0 && byHand(doc)) q.hand = true, q.note = "عدّلتها بيدك، فلم تُكمَل وحدها كي لا تضيع تعديلاتك. تنقصها: " + stageNames(i);
       else if (i > 0) { q.state = "old"; q.from = i; q.note = "تنقصها: " + stageNames(i); }
     } catch (e) { console.warn("[tazmin] stages", q.name, e); }
@@ -406,8 +408,8 @@ async function outDir(create) { try { return await dirHandle.getDirectoryHandle(
 async function exists(dir, name) { try { await dir.getFileHandle(name); return true; } catch (e) { return false; } }
 const STATE = { wait: ["في الانتظار", ""], had: ["✓ مزمّنة من قبل", "st-done"], old: ["◐ تنقصها مراحل", "st-run"], run: ["⏳ تُزمَّن الآن", "st-run"], done: ["✓ تمّت", "st-done"], err: ["✗ خطأ", "st-err"], skip: ["⤼ تُركت", ""] };
 // what the list shows of each file, with a sign and a word each (not colour alone)
-const KIND = { todo: "○ لم تُزمَّن", run: "⏳ يعمل الآن", old: "◐ تنقصها مراحل", hand: "✎ عدّلتها بيدك", done: "✓ مكتملة", err: "✗ خطأ" };
-const kindOf = (q) => (q.state === "run" ? "run" : q.state === "err" ? "err" : q.state === "old" ? "old" : q.state === "had" && q.hand ? "hand" : q.state === "had" || q.state === "done" ? "done" : "todo");
+const KIND = { todo: "○ لم تُزمَّن", redo: "↻ تُزمَّن من جديد", run: "⏳ يعمل الآن", old: "◐ تنقصها مراحل", hand: "✎ عدّلتها بيدك", done: "✓ مكتملة", err: "✗ خطأ" };
+const kindOf = (q) => (q.state === "run" ? "run" : q.state === "wait" && q.redo ? "redo" : q.state === "err" ? "err" : q.state === "old" ? "old" : q.state === "had" && q.hand ? "hand" : q.state === "had" || q.state === "done" ? "done" : "todo");
 const timed = (q) => q.surah && ["had", "done", "old"].includes(q.state);
 const digits = (t) => t.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 function paintQueue() {
@@ -456,8 +458,15 @@ async function runQueue(onlyOld) {
       if (q.len == null) q.len = await lengthOf(file);
       const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); q.part = o.review ? (/المراجعة/.test(t) ? SPEED.time / (SPEED.time + SPEED.review) + (p || 0) * SPEED.review / (SPEED.time + SPEED.review) : (p || 0) * SPEED.time / (SPEED.time + SPEED.review)) : p || 0; }, () => q.h.getFile());
       ran.audio += doc.audio_duration || q.len || 0; ran.secs += (performance.now() - t0) / 1000;
-      const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
-      q.state = "done"; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
+      // timed again: the file before is kept, and the places changed by hand in it stay as they were
+      let doc2 = doc;
+      if (await exists(out, outFile(q.surah))) {
+        const old = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text());
+        await keepOld(out, outFile(q.surah), old);
+        if ((old.hand_spans || []).length) { const st = doc.stages; doc2 = Munajjam.keepHand(doc, old, old.hand_spans); doc2.stages = st; }
+      }
+      const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc2, null, 1)); await w.close();
+      q.state = "done"; q.redo = false; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
     } catch (e) { console.error(e); const was = q.finishing ? "old" : "wait"; q.finishing = false; if (e.code === "cancelled") { q.state = was; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
   }
