@@ -8,8 +8,8 @@
 <script src="align.js?v=8"></script>
 <script src="audio.js?v=7"></script>
 <script src="munajjam.js?v=8"></script>
-<script src="editor.js?v=8"></script>
-<script src="review.js?v=7"></script>
+<script src="editor.js?v=9"></script>
+<script src="review.js?v=8"></script>
 <script src="mp3header.js?v=7"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
@@ -239,6 +239,12 @@ function loader() {
     sc.onload = res; sc.onerror = () => { loader.p = null; rej(Object.assign(new Error("loader"), { code: "needs_connection" })); }; document.head.append(sc);
   }));
 }
+/* withModel(fn): the model hears one stretch at a time. One open model takes one session at a time (TajweedError
+   session_open), and the page asks for more at once: the review screen (a going back added by hand) while the queue times
+   or finishes another surah (Ahmad, 11 Dec, al-An'am: «حاولت أضيف الإعادة بيدي رفض», "This model already has an open
+   session"). Each waits for the one before. */
+let modelTurn = Promise.resolve();
+function withModel(fn) { const run = modelTurn.then(fn, fn); modelTurn = run.catch(() => {}); return run; }
 async function ready() {   // one client and one open model for the page
   if (model) return model;
   if (!window.QURANLAB_KEY) throw Object.assign(new Error("no key"), { code: "invalid_key" });
@@ -315,7 +321,11 @@ const STAGES = [
   // the places to listen to on the words as they end (a gap given to a word can bring a silence inside it), each heard as in
   // auto; one where the timing head reads the word itself after the silence, no going back, leaves them (Ahmad, 11 Dec,
   // al-Husary's teaching mushaf: «سكت مضاف قبل كلمة أو بعد كلمة»). Nothing else moves, so a file already timed keeps its times
-  { key: "heard", v: 1, name: "السماع الأخير للسكتات داخل الكلمات" },
+  // a going back at a stop that the timing did not see (Ahmad, 11 Dec, Badr al-Turki's al-An'am 6), every sentence heard again
+  { key: "stops", v: 1, name: "الإعادات التي فاتت التزمين عند الوقفات" },
+  // 2: the word read whole and then again, after the silence inside it, is a going back (heardTwice: Badr al-Turki's
+  // al-An'am 6, 99, 130, Ahmad); the places version 1 left are heard again
+  { key: "heard", v: 2, name: "السماع الأخير للسكتات داخل الكلمات" },
 ];
 const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
 function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
@@ -341,7 +351,11 @@ async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
   if (from <= 3) { d = await autoRepeats(d, getFile, sil, audio, onStep); mark("auto"); }
   if (from <= 4) { d = Munajjam.regroup(d, sil); mark("edges"); }
   if (from <= 5) { d = Munajjam.closeGaps(d, sil, doc.hand_spans); mark("gaps"); }
-  if (from <= 6) { d = await autoRepeats(d, getFile, sil, audio, onStep); mark("heard"); }
+  if (from <= 6) { await ready(); d = await missedBacks(d, await getFile(), sil, audio, onStep); mark("stops"); }
+  if (from <= 7) {
+    if (from > 3) delete d.no_going_back;   // left by an earlier version: heard again
+    d = await autoRepeats(d, getFile, sil, audio, onStep); mark("heard");
+  }
   // the places the reviewer changed by hand stay as the reviewer left them
   if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
   return d;
@@ -375,9 +389,10 @@ async function timeFile(file, surah, o, onStep, reopen) {
     }
     for (let i = 0; i + 160 <= seg.length; i += 160) { let m = 0; for (let j = i; j < i + 160; j++) { const v = Math.abs(seg[j]); if (v > m) m = v; } levels.push(Math.max(-120, 20 * Math.log10(m + 1e-12))); }
     k += 1; onStep("المقطع " + AR(k) + " من نحو " + AR(takes) + ": النموذج يسمع…", Math.min(1, begin / audio.length));
-    const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-    for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-    const heads = await session.finish(), h = heads.get("timing_log_probs");
+    let session = null;
+    const heads = await withModel(async () => { session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+      for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
+      return session.finish(); }), h = heads.get("timing_log_probs");
     onStep("المقطع " + AR(k) + ": حساب الأزمنة…", Math.min(1, begin / audio.length));
     let backAt = null;
     if (o.back && o.stopsOnly !== false) {
@@ -400,7 +415,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
   doc.stages = { words: STAGES[0].v, sentences: STAGES[1].v };
   doc = await finishStages(doc, 2, async () => file, audio, Munajjam.silences(levels), o.pauseMs, (t) => onStep(t, 1));
-  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
+  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, withModel, engineUrl: new URL("engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }
 
@@ -587,9 +602,9 @@ async function alignStretch(file, surah, basmala, cands, t0, t1, audioIn) {
   const key = surah + ":" + basmala; if (!planCache.has(key)) planCache.set(key, plan(surah, basmala));
   const pl = await planCache.get(key);
   const audio = audioIn || await TazminAudio.openAudio(file), a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
-  const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-  for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-  const h = (await session.finish()).get("timing_log_probs"), head = { frames: h.frames, classes: h.classes, values: h.values };
+  const h = (await withModel(() => { const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+    for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
+    return session.finish(); })).get("timing_log_probs"), head = { frames: h.frames, classes: h.classes, values: h.values };
   const at = (f) => a / RATE + (f * FRAME_MS) / 1000, cl = (v) => Math.max(t0, Math.min(t1, v));   // the head can give a frame past the end
   return cands.map((seq) => {
     const P = [], pw = [];
@@ -724,13 +739,78 @@ async function autoRepeats(doc, getFile, sil, audio, onStep) {
       // the reading the timing head fits best (al-Anfal 26, Ahmad: back to فَآوَاكُمْ, -41 against -83, where the lengths
       // picked وَأَيَّدَكُم); read again from the word itself is the word read once after the silence: no going back
       const self = f && f.byScore.ayah_number === d.ayah_number && f.byScore.word_index === d.word_index;
-      if (f && !self) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
+      // read again from the word itself is either the word read once, the silence its own (a held letter), or the word read
+      // whole and then again (Badr al-Turki, al-An'am 6, 99, 130, Ahmad: «إعادة واضحة»): heardTwice tells which
+      if (f && (!self || await heardTwice(doc, file, audio, d))) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
       // at an ayah's first word: the stop at the ayah's end (an-Nisa 74); elsewhere the silence is the word's own
       else if (f) doc = Munajjam.ayahStop(doc, d, sil) || Munajjam.noGoingBack(doc, d);
     } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
   }
   doc.doubts = Munajjam.doubtsOf(doc, sil);
   return doc;
+}
+/* heardTwice: at a place to listen to where the timing head reads the word X itself after the silence, whether X was read
+   whole and then again, or once with the silence inside it. The model hears the stretch before the silence (from the word
+   before X) and the stretch after it (to the word after X) apart; before, it is aligned as the word before with each count of
+   X's first units (none to all); after, as X from each of its units, then the word after. The reading the timing head fits
+   best on each side gives where X stopped before the silence and where it began again after; X was read twice when more than
+   half of its units are heard on both sides. A held letter or a qalqala is heard on both sides as one unit at most.
+   Measured (11 Dec): Badr al-Turki's al-An'am 6, 99, 130, read again by Ahmad's ears: 10 of 10 units, 9 of 12, 14 of 14;
+   al-Husary's teaching mushaf, 211 places where Ahmad's own corrected files have no going back: see docs/HANDOFF.md. */
+async function heardTwice(doc, file, audio, d) {
+  audio = audio || await TazminAudio.openAudio(file);
+  const flat = []; doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
+  const k = flat.findIndex((w) => w.ayah_number === d.ayah_number && w.word_index === d.word_index && Math.abs(w.start - d.start) < 0.05);
+  const P = flat[k - 1], X = flat[k], N = flat[k + 1]; if (k < 1 || !N) return false;
+  // after the opening letters the stretch before is their long madd, which the timing head does not fit (al-Qasas 2, al-Husary)
+  if (Munajjam.fixedWord(doc.surah_number, P.ayah_number, P.word_index)) return false;
+  const key = doc.surah_number + ":" + !!doc.basmala; if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
+  const pl = await planCache.get(key);
+  const units = (w) => pl.P.filter((p, i) => { const x = pl.words[pl.pw[i]]; return x.ayah === w.ayah_number && x.index === w.word_index; });
+  const uP = units(P), uX = units(X), uN = units(N); if (!uP.length || !uX.length || !uN.length) return false;
+  const hear = async (t0, t1) => { const a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
+    const h = (await withModel(() => { const s = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+      for (let i = 0; i < seg.length; i += RATE * 10) s.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
+      return s.finish(); })).get("timing_log_probs");
+    return { frames: h.frames, classes: h.classes, values: h.values }; };
+  const fit = (head, parts) => { const u = [].concat(...parts), pw = [].concat(...parts.map((p, i) => p.map(() => i))), { st } = Tazmin.states(u, pw);
+    return Tazmin.take(head, u, st, { start: 0, last: true, width: WIDTH, back: 0 }).score; };
+  const best = (v) => v.reduce((b, x, i) => (x > v[b] ? i : b), 0);
+  const hb = await hear(P.start, d.quiet[0]), ha = await hear(d.quiet[1], N.end);
+  const upTo = best(uX.map((_, j) => j).concat([uX.length]).map((j) => fit(hb, j ? [uP, uX.slice(0, j)] : [uP])));   // X's units before the silence
+  const from = best(uX.map((_, j) => fit(ha, [uX.slice(j), uN])));                                                // the unit X begins again at
+  return (upTo - from) * 2 > uX.length;
+}
+/* missedBacks: a going back at a stop that the timing over the whole surah did not see (Ahmad, 11 Dec, Badr al-Turki's
+   al-An'am 6: «وَجَعَلْنَا الْأَنْهَارَ» read again after the stop, timed inside «تَجْرِي», 2.7 s; «موضع إعادة غير مرصود
+   أصلا»). At every sentence that begins with a word read the first time, the stretch from it to the end of the word after
+   it is aligned as each reading it may be: no going back, or a going back at the stop to one of the 15 words before it (as
+   recheckBacks); the reading the timing head fits best is kept. Measured: see docs/HANDOFF.md. */
+async function missedBacks(doc, file, sil, audio, onStep) {
+  if (!sil) return doc;
+  const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word }), fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
+  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
+  const starts = (doc.breath_groups || []).filter((g) => !g.is_repetition).map((g) => g.start_time);
+  let added = 0;
+  for (const [i, t] of starts.entries()) {
+    if (onStep) onStep("الإعادات عند الوقفات: الجملة " + AR(i + 1) + " من " + AR(starts.length) + "…");
+    try {
+      const flat = flatOf(doc), k = flat.findIndex((w) => Math.abs(w.start - t) < 0.03); if (k < 1) continue;
+      const N = flat[k], N2 = flat[k + 1]; if (!N2 || N.is_repetition || N2.is_repetition || fx(N)) continue;
+      if ((doc.hand_spans || []).some(([x, y]) => N2.end > x && N.start < y)) continue;   // a place changed by hand
+      const text = flat.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
+      const ti = text.findIndex((x) => x.ayah_number === N.ayah_number && x.word_index === N.word_index); if (ti < 1) continue;
+      const cands = [[]]; for (let j = ti - 1; j >= Math.max(0, ti - 15) && !fx(text[j]); j--) cands.push(text.slice(j, ti));
+      const res = await alignStretch(file, doc.surah_number, !!doc.basmala, cands.map((c) => c.concat([N, N2]).map(ref)), N.start, N2.end, audio);
+      let b = -1; res.forEach((r, c) => { if (r.times.every((x) => x && x[1] > x[0]) && (b < 0 || r.score > res[b].score)) b = c; });
+      if (b <= 0) continue;
+      const C = cands[b], words = C.concat([N, N2]).map((w, j) => Object.assign(ref(w), { start: res[b].times[j][0], end: res[b].times[j][1], is_repetition: j < C.length }));
+      const nd = Munajjam.replaceStretch(doc, N.start, N2.end, words); if (!nd) continue;
+      nd.repeats_added = (nd.repeats_added || []).concat([{ by: "auto", at: Math.round(words[0].start * 1000) / 1000, restart: ref(C[0]), was: null, words: C.length, inside: ref(N) }]);
+      doc = nd; added += 1;
+    } catch (e) { console.warn("[tazmin] missedBacks", t, e); }
+  }
+  return added ? Munajjam.regroup(doc, sil) : doc;
 }
 /* istiadhaIn(doc, file): whether a file timed before the isti'adha had its place (words 2) begins with it. Timed so, the
    isti'adha took the basmala's place (Badr al-Turki: the basmala 0.1-4.5 s, the first ayah squeezed after it), and a

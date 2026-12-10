@@ -63,9 +63,10 @@
       o.onStep && o.onStep("المراجعة: الآية " + ar(it.ayah) + " من " + ar(items.length), k / items.length);
       const from = Math.max(0, Math.round((a.cut_start != null ? a.cut_start : a.start) * RATE)), to = Math.min(audio.length, Math.round((a.cut_end != null ? a.cut_end : a.end) * RATE));
       const samples = await audio.read(from, to - from);
-      const ses = model.session({ sampleRate: RATE, context, heads: HEADS });
-      for (let i = 0; i < samples.length; i += RATE * 10) ses.push(samples.subarray(i, Math.min(samples.length, i + RATE * 10)));
-      const heads = await ses.finish();
+      let ses = null;
+      const heads = await (o.withModel || ((f) => f()))(() => { ses = model.session({ sampleRate: RATE, context, heads: HEADS });   // one session at a time (index.html withModel)
+        for (let i = 0; i < samples.length; i += RATE * 10) ses.push(samples.subarray(i, Math.min(samples.length, i + RATE * 10)));
+        return ses.finish(); });
       try { ses.reportRecited(surah, it.ayah, it.ayah); } catch (e) { /* analytics only */ }
       const hs = {}; for (const name of HEADS) { const h = heads.get(name); if (!h) throw new Error("head " + name + " missing"); hs[name] = { frames: h.frames, classes: h.classes, values: Float32Array.from(h.values) }; }
       const u = await ref.units(surah, it.ayah), ws = a.words, extra = Math.max(0, u.wordCount - ws.length);
