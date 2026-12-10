@@ -1,0 +1,180 @@
+// The recitation-timing tool (tools/tazmin) uses step 10 of Quran Lab's engine, "The spans", over a whole surah.
+// Its gate, on every published engine vector that carries heads:
+//  1. without going back, one take gives exactly the case's spans, with a window wider than the clip and with the narrow
+//     beam used on long audio;
+//  2. with going back allowed (12 words), no case of a correct recitation (no mutation of its units) goes back.
+const fs = require("fs"), path = require("path"), tz = require("../align.js");
+const dir = path.join(__dirname, "fixtures", "engine-vectors"), index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
+const head = (h) => ({ frames: h.frames, classes: h.classes, values: new Float32Array(Uint8Array.from(Buffer.from(h.float32le_base64, "base64")).buffer) });
+const BAR = 1;
+function align(c, src, width, back) {
+  const P = [], pw = []; c.input.units.forEach((u, i) => { if (u !== BAR) { P.push(u); pw.push(c.input.words[i]); } });
+  const { st, unitState } = tz.states(P, pw), r = tz.take(head(src.heads.timing_log_probs), P, st, { start: 0, last: true, width, back });
+  const at = new Map(r.visits.map((v) => [v[0], v]));
+  return { spans: P.map((_, i) => { const v = at.get(unitState[i]); return v ? [i, v[1], v[2]] : [i, -1, -1]; }), backs: tz.spoken(r.visits, st, pw).words.filter((w) => w.back).length };
+}
+let checked = 0, correct = 0; const fails = [];
+for (const f of index.files) {
+  const file = JSON.parse(fs.readFileSync(path.join(dir, f.calibration_sha256 + ".json"), "utf8")), byId = new Map(file.cases.map((c) => [c.id, c]));
+  for (const c of file.cases) {
+    const src = c.heads ? c : c.heads_from ? byId.get(c.heads_from) : null; if (!src || !src.heads || !src.heads.timing_log_probs) continue;
+    checked += 1;
+    [1e9, 24].forEach((w) => { if (JSON.stringify(align(c, src, w, 0).spans) !== JSON.stringify(c.spans)) fails.push(`${c.id}: spans differ (window ${w})`); });
+    if (!c.mutation) { correct += 1; const b = align(c, src, 1e9, 12).backs; if (b) fails.push(`${c.id}: a correct recitation went back ${b} time(s)`); }
+  }
+}
+// The review (tools/tazmin/review.js) looks over only an ayah read once from its start to its stop, and keeps no flag inside a
+// word read with a stop: which ayat and words it leaves, on small timing files.
+const rv = require("../review.js");
+const W = (ayah, i, word, start, end, rep) => ({ ayah_number: ayah, word_index: i, word, start, end, is_repetition: !!rep });
+const doc = { min_pause: 0.3, not_timed: [], ayahs: [
+  { ayah_number: 1, start: 0, end: 1, words: [W(1, 1, "يس", 0, 0.4), W(1, 1, "يس", 0.4, 1)] },                                            // one printed word, two in the reference
+  { ayah_number: 2, start: 2, end: 4, words: [W(2, 1, "a", 2, 2.5), W(2, 2, "b", 2.5, 3), W(2, 1, "a", 3.5, 3.8, 1), W(2, 2, "b", 3.8, 4, 1)] },   // read again
+  { ayah_number: 3, start: 5, end: 7, words: [W(3, 1, "قَالَ", 5, 5.5), W(3, 2, "ذَٰلِكَ ۖ", 5.5, 6), W(3, 3, "c", 6, 6.3), W(3, 4, "d", 6.8, 7)] },  // a stop mark, a stop on «c»
+  { ayah_number: 4, start: 7, end: 8, words: [W(4, 1, "e", 7, 8)] } ],
+  breath_groups: [{ ayah_numbers: [3, 4] }] };   // the last word of 3 joined to 4
+const pl = rv.plan(doc), why = pl.map((x) => x.why), quiet = pl.map((x) => [...x.quiet].sort());
+const want = { why: [null, "went_back", null, null], quiet: [[], [], [2, 3, 4], []] };
+if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0]) !== "[]" || JSON.stringify(quiet[2]) !== JSON.stringify(want.quiet[2])) fails.push("review.plan: " + JSON.stringify({ why, quiet }));
+// munajjam: a gap is a pause only where the sound goes quiet (a held ghunna or madd fills a gap of the model's times)
+{
+  const mj = require("../munajjam.js");
+  const lv = new Float32Array(1000).fill(-10); for (let i = 0; i < 100; i++) lv[i] = -60;   // 0-1 s quiet, then speech
+  for (let i = 300; i < 340; i++) lv[i] = -60;   // 3.0-3.4 s: a real stop
+  for (let i = 600; i < 650; i++) lv[i] = -12;   // 6.0-6.5 s: a gap of the model's times, the voice held through it
+  const sil = mj.silences(lv), w = (id, ayah, index, start, end) => ({ id, ayah, index, text: "w" + id, start, end, back: false });
+  const spoken = [w(1, 1, 1, 1000, 2900), w(2, 1, 2, 3450, 6000), w(3, 1, 3, 6500, 9000)];
+  const doc = mj.build({ surah: 112, surahName: "x", spoken, levels: lv, pauseMs: 300, durationMs: 10000 });
+  const gs = doc.breath_groups.map((g) => g.words.length).join(",");
+  if (!sil || sil.pause(6.0, 6.5, 0.3) || !sil.pause(2.9, 3.45, 0.3) || gs !== "1,2") fails.push("munajjam pause by sound: " + gs);
+  const old = mj.build({ surah: 112, surahName: "x", spoken, pauseMs: 300, durationMs: 10000 });
+  if (old.breath_groups.length !== 3 || old.pause_by !== "gap") fails.push("munajjam pause by gap: " + old.breath_groups.length);
+  if (doc.breath_groups[1].cut_start !== 3.2) fails.push("munajjam dry cut in the middle of the quiet: " + doc.breath_groups[1].cut_start);
+  // a stop whose gap the model shortened (the word carried into the silence): the silence counts, measured into the word
+  const lv2 = Float32Array.from(lv); for (let i = 700; i < 740; i++) lv2[i] = -60;   // 7.0-7.4 s quiet; the model's gap 7.25-7.4
+  const sp2 = [w(1, 1, 1, 1000, 2900), w(2, 1, 2, 3450, 7250), w(3, 1, 3, 7400, 9000)];
+  const d2 = mj.build({ surah: 112, surahName: "x", spoken: sp2, levels: lv2, pauseMs: 300, durationMs: 10000 });
+  // no gap at all: the model ended one word and began the next inside the silence (an-Nisa 73-74)
+  const lv3 = Float32Array.from(lv); for (let i = 800; i < 860; i++) lv3[i] = -60;   // 8.0-8.6 s quiet, inside both words
+  const sp3 = [w(1, 1, 1, 1000, 2900), w(2, 1, 2, 3450, 8200), w(3, 2, 1, 8200, 9500)];
+  const d3 = mj.build({ surah: 112, surahName: "x", spoken: sp3, levels: lv3, pauseMs: 300, durationMs: 10000 });
+  const a3 = d3.ayahs[0], b3 = d3.ayahs[1];
+  if (d3.breath_groups.length !== 3 || a3.end !== 8 || b3.start !== 8.6 || a3.cut_end !== 8.3) fails.push("munajjam stop with no gap: " + JSON.stringify([d3.breath_groups.length, a3.end, b3.start, a3.cut_end]));
+  // a silence inside a word, away from where it meets the word before: not a stop between them (at-Tawba 4:13, a going back
+  // the model gave to أَحَدًا), so nothing moves; the word is listed as a place to listen to
+  const lv4 = Float32Array.from(lv); for (let i = 880; i < 920; i++) lv4[i] = -60;   // 8.8-9.2 s quiet, inside word 3 only
+  const d4 = mj.build({ surah: 112, surahName: "x", spoken: sp3, levels: lv4, pauseMs: 300, durationMs: 10000 });
+  const e4 = d4.ayahs[0].words[1].end, s4 = d4.ayahs[1].words[0].start, q4 = (d4.doubts || []).map((x) => x.ayah_number + ":" + x.word_index + "@" + x.quiet.join("-")).join(",");
+  if (e4 !== 8.2 || s4 !== 8.2 || q4 !== "2:1@8.8-9.2") fails.push("munajjam quiet inside a word: " + JSON.stringify([e4, s4, q4]));
+  // the reviewer adds the going back there: the word's first reading ends at the silence, the word read again is added, and
+  // a sentence of the going back begins with it (a second pass keeps it)
+  const x5 = d4.ayahs[1].words[0], d5 = mj.addRepeat(d4, { ayah_number: 2, word_index: 1, start: x5.start }, [{ ayah_number: 2, word_index: 1, word: x5.word }], [[9.2, 9.5]], 8.8, mj.silences(lv4));
+  const w5 = d5.ayahs[1].words.map((w) => (w.is_repetition ? "R" : "") + w.start + "-" + w.end).join(" "), g5 = d5.breath_groups.filter((g) => g.is_repetition).map((g) => g.start_time).join(",");
+  const g6 = mj.regroup(d5, mj.silences(lv4)).breath_groups.filter((g) => g.is_repetition).map((g) => g.start_time).join(",");
+  if (w5 !== "8.2-8.8 R9.2-9.5" || g5 !== "9.2" || g6 !== "9.2" || (d5.doubts || []).length) fails.push("munajjam going back added: " + JSON.stringify([w5, g5, g6, d5.doubts]));
+  // the model caught the going back late (at-Tawba 94): words 1 2, a stop inside word 2 (5.0-5.4), word 1 read again not
+  // timed, word 2 read again caught at 7.0. Adding word 1 again from 5.4 makes one going back from there, not two
+  const lv7 = Float32Array.from(lv); for (let i = 500; i < 540; i++) lv7[i] = -60; for (let i = 600; i < 650; i++) lv7[i] = -10;
+  const sp7 = [w(1, 1, 1, 1000, 2900), w(2, 1, 2, 3450, 7000), Object.assign(w(3, 1, 2, 7000, 8000), { back: true }), w(4, 2, 1, 8000, 9500)];
+  const d7 = mj.build({ surah: 112, surahName: "x", spoken: sp7, levels: lv7, pauseMs: 300, durationMs: 10000 }), s7 = mj.silences(lv7);
+  const q7 = (d7.doubts || []).map((x) => x.ayah_number + ":" + x.word_index + "@" + x.quiet.join("-")).join(",");
+  const x7 = d7.ayahs[0].words.find((x) => x.word_index === 2 && !x.is_repetition);
+  const d8 = x7 ? mj.addRepeat(d7, { ayah_number: 1, word_index: 2, start: x7.start }, [{ ayah_number: 1, word_index: 1, word: "w1" }], [[5.4, 7.0]], 5.0, s7, { by: "auto" }) : null;
+  const g8 = d8 && d8.breath_groups.map((g) => (g.is_repetition ? "R" : "") + g.start_time).join(","), g9 = d8 && mj.regroup(d8, s7).breath_groups.map((g) => (g.is_repetition ? "R" : "") + g.start_time).join(",");
+  if (q7 !== "1:2@5-5.4" || !d8 || g8 !== g9 || (g8.match(/R/g) || []).length !== 1 || !/R5\.4/.test(g8) || (d8.repeats_added || [])[0].by !== "auto") fails.push("munajjam late going back joined: " + JSON.stringify([q7, g8, g9]));
+  if (d2.breath_groups.length !== 3 || d2.breath_groups[2].cut_start !== 7.2 || d2.ayahs[0].words[1].end !== 7) fails.push("munajjam silence into the word: " + d2.breath_groups.map((g) => g.cut_start).join(","));
+}
+// never read again: the basmala and the opening letters (Ahmad, al-Baqara 1); a going back inside الم is taken away on recompute
+{
+  const mj = require("../munajjam.js");
+  if (!mj.fixedWord(2, 1, 1) || !mj.fixedWord(9, 0, 3) || mj.fixedWord(2, 2, 1) || mj.fixedWord(2, 1, 2)) fails.push("munajjam fixedWord");
+  const W2 = (i, s, e, rep) => ({ word: "الم", word_index: i, ayah_number: 1, start: s, end: e, is_repetition: !!rep });
+  const lvB = new Float32Array(1400).fill(-10); for (let i = 0; i < 50; i++) lvB[i] = -60; for (let i = 1240; i < 1300; i++) lvB[i] = -60;
+  const dB = { surah_number: 2, min_pause: 0.3, ayahs: [{ ayah_number: 1, start: 0.5, end: 12.4, words: [W2(1, 0.5, 1), W2(1, 1, 8.7), W2(1, 9.3, 9.6), W2(1, 9.72, 12.4, 1)] }],
+    breath_groups: [{ start_time: 0.5, end_time: 9.6, is_repetition: false, words: [] }, { start_time: 9.72, end_time: 12.4, is_repetition: true, words: [W2(1, 9.72, 12.4, 1)] }] };
+  const rB = mj.regroup(dB, mj.silences(lvB)), wB = rB.ayahs[0].words.map((w) => (w.is_repetition ? "R" : "") + w.start + "-" + w.end).join(" ");
+  if (wB !== "0.5-1 1-8.7 9.3-12.4" || rB.total_repetitions || (rB.doubts || []).length) fails.push("munajjam going back in الم dropped: " + JSON.stringify([wB, rB.total_repetitions, rB.doubts]));
+}
+// a second look at a going back (index.html recheckBacks) puts the stretch's words as it found them: here no going back at all
+// (at-Tawba 2-3, Ahmad: «لا إعادة»), so the word read again goes, and the ayah after begins where its first word now does
+{
+  const mj = require("../munajjam.js");
+  const V = (ay, i, w, s, e, rep) => ({ ayah_number: ay, word_index: i, word: w, start: s, end: e, is_repetition: !!rep });
+  const dR = { surah_number: 9, min_pause: 0.3, ayahs: [{ ayah_number: 2, start: 1, end: 4.7, words: [V(2, 1, "a", 1, 2), V(2, 2, "b", 2, 3), V(2, 2, "b", 3.5, 4.7, 1)] },
+    { ayah_number: 3, start: 4.7, end: 6, words: [V(3, 1, "c", 4.7, 4.8), V(3, 2, "d", 4.8, 6)] }],
+    breath_groups: [{ start_time: 1, end_time: 3, is_repetition: false }, { start_time: 3.5, end_time: 6, is_repetition: true }] };
+  const rR = mj.replaceStretch(dR, 3.5, 6, [V(3, 1, "c", 3.5, 4.6), V(3, 2, "d", 4.6, 6)]);
+  const wR = rR && rR.ayahs.map((a) => a.ayah_number + "@" + a.start + "-" + a.end + ":" + a.words.map((w) => (w.is_repetition ? "R" : "") + w.word).join("")).join(" ");
+  if (wR !== "2@1-3:ab 3@3.5-6:cd" || rR.breath_groups[1].is_repetition) fails.push("munajjam replaceStretch: " + JSON.stringify(wR));
+  if (mj.replaceStretch(dR, 3.5, 6, [V(3, 1, "c", 3.5, 6)]) !== null) fails.push("munajjam replaceStretch kept a stretch missing a word");
+}
+// a place changed by hand (the editor records it: handSpans) stays as the reviewer left it when a stage is done again
+// (keepHand): here the reviewer moved the edge between b and c, and the tool's new look moved the words of ayah 3
+{
+  const mj = require("../munajjam.js");
+  const V = (ay, i, w, s, e) => ({ ayah_number: ay, word_index: i, word: w, start: s, end: e, is_repetition: false });
+  const G = (a, b) => ({ start_time: a, end_time: b, is_repetition: false, text: "" });
+  const old = { surah_number: 9, ayahs: [{ ayah_number: 2, start: 1, end: 3, words: [V(2, 1, "a", 1, 2), V(2, 2, "b", 2, 3)] }, { ayah_number: 3, start: 4, end: 6, words: [V(3, 1, "c", 4, 5), V(3, 2, "d", 5, 6)] }],
+    breath_groups: [G(1, 3), G(4, 6)] };
+  const hand = JSON.parse(JSON.stringify(old)); hand.ayahs[0].words[1].end = 2.6; hand.ayahs[0].end = 2.6; hand.breath_groups[0].end_time = 2.6;
+  const hs = mj.handSpans(old, hand);
+  if (JSON.stringify(hs) !== "[[1,3]]") fails.push("munajjam handSpans: " + JSON.stringify(hs));
+  if (mj.handSpans(old, JSON.parse(JSON.stringify(old))).length) fails.push("munajjam handSpans found a change where there was none");
+  hand.hand_spans = hs;
+  const nd = JSON.parse(JSON.stringify(old)); nd.ayahs[0].words[1].end = 2.9; nd.ayahs[1].words[0].end = 4.5; nd.ayahs[1].words[1].start = 4.5; nd.breath_groups[0].end_time = 2.9;
+  const k = mj.keepHand(nd, hand, hs), ws = k.ayahs.map((a) => a.words.map((w) => w.word + w.start + "-" + w.end).join(" ")).join(" | ");
+  if (ws !== "a1-2 b2-2.6 | c4-4.5 d4.5-6" || k.breath_groups[0].end_time !== 2.6 || k.ayahs[0].end !== 2.6 || JSON.stringify(k.hand_spans) !== "[[1,3]]") fails.push("munajjam keepHand: " + ws + " " + JSON.stringify(k.breath_groups));
+}
+// saving keeps each reading of a word read twice in its own time, whatever the order of the ayah's words in the file
+// (at-Tawba: saving with no edit swapped them where the reading went back)
+{
+  const mj = require("../munajjam.js");
+  const V = (i, w, s, e, rep) => ({ ayah_number: 1, word_index: i, word: w, start: s, end: e, is_repetition: !!rep });
+  const d = { surah_number: 9, ayahs: [{ ayah_number: 1, start: 0, end: 4, words: [V(1, "a", 2, 3, 1), V(1, "a", 0, 1), V(2, "b", 1, 2), V(2, "b", 3, 4, 1)] }],
+    breath_groups: [{ start_time: 0, end_time: 2, is_repetition: false }, { start_time: 2, end_time: 4, is_repetition: true }] };
+  const o = mj.fromTiers(d, mj.toTiers(d), 4, null), got = o.ayahs[0].words.map((w) => (w.is_repetition ? "R" : "") + w.word + w.start).join(" ");
+  if (got !== "Ra2 a0 b1 Rb3") fails.push("munajjam fromTiers swapped a word read twice: " + got);
+  if (mj.handSpans(d, o).length) fails.push("munajjam handSpans after a save with no edit: " + JSON.stringify(mj.handSpans(d, o)));
+}
+// the time between two words of one sentence goes to the word whose letter holds it (Ahmad: «صاحب الحرف»), as at-Tawba
+// (Badr al-Turki) read: a doubled letter or a hamzat al-wasl begins the second; a hidden or merged noon, a meem, a tanween or
+// a long vowel ends the first
+{
+  const mj = require("../munajjam.js");
+  [["فَرِيضَةً", "مِّنَ", "b"], ["وَّهُم", "مُّعْرِضُونَ", "b"], ["إِلَى", "النَّاسِ", "b"], ["قَاتِلُوا", "الَّذِينَ", "b"], ["فَإِذَا", "انسَلَخَ", "b"],
+    ["إِن", "كُنتُم", "a"], ["مِن", "وَلِيٍّ", "a"], ["لِقَوْمٍ", "يَعْلَمُونَ", "a"], ["أَبَدًا", "وَلَا", "a"], ["إِلًّا", "وَلَا", "a"], ["وَفِي", "أَنفُسِكُمْ", "a"], ["قَالَ", "رَبُّكَ", null]]
+    .forEach(([a, b, want]) => { if (mj.gapOwner(a, b) !== want) fails.push("munajjam gapOwner " + a + " " + b + ": " + mj.gapOwner(a, b) + ", not " + want); });
+  const V = (i, w, s, e) => ({ ayah_number: 1, word_index: i, word: w, start: s, end: e, is_repetition: false });
+  const ws = [V(1, "إِن", 0, 1), V(2, "كُنتُم", 1.5, 2), V(3, "مُّؤْمِنِينَ", 2.6, 3), V(4, "قَالَ", 3.2, 3.5), V(5, "رَبُّكَ", 3.7, 4), V(6, "مِن", 6, 7), V(7, "وَلِيٍّ", 7.4, 8)];
+  const grp = (xs) => ({ start_time: xs[0].start, end_time: xs[xs.length - 1].end, is_repetition: false, words: xs.map((w) => Object.assign({}, w)) });
+  const d = { surah_number: 9, ayahs: [{ ayah_number: 1, start: 0, end: 8, words: ws }], breath_groups: [grp(ws.slice(0, 5)), grp(ws.slice(5))] };
+  const show = (x) => x.ayahs[0].words.map((w) => w.start + "-" + w.end).join(" ");
+  const c = mj.closeGaps(d, null);
+  // the stop 4-6 between the two sentences stays; مُّؤْمِنِينَ قَالَ and قَالَ رَبُّكَ: neither holds it, each a half
+  if (show(c) !== "0-1.5 1.5-2 2-3.1 3.1-3.6 3.6-4 6-7.4 7.4-8") fails.push("munajjam closeGaps: " + show(c));
+  if (c.breath_groups[0].words[1].start !== 1.5 || c.breath_groups[0].words[1].end !== 2 || c.breath_groups[1].start_time !== 6) fails.push("munajjam closeGaps sentences: " + JSON.stringify(c.breath_groups));
+  if (show(mj.closeGaps(c, null)) !== show(c)) fails.push("munajjam closeGaps twice moves again");
+  // a place changed by hand keeps its gaps
+  if (show(mj.closeGaps(Object.assign({}, d, { hand_spans: [[6, 8]] }), null)).split(" ").slice(5).join(" ") !== "6-7 7.4-8") fails.push("munajjam closeGaps moved a place changed by hand");
+}
+// the stop at an ayah's end the timing put inside the next ayah's first word (an-Nisa 74, 81, 91, Badr: the last word's madd
+// held 0.3 s, then silence): the word before ends at the silence, the first word begins after it, a new sentence there
+{
+  const mj = require("../munajjam.js");
+  const lv = new Float32Array(600).fill(-6); for (let i = 230; i < 320; i++) lv[i] = -120; for (let i = 0; i < 20; i++) lv[i] = -120;
+  const sil = mj.silences(lv);
+  const V = (a, i, w, s, e) => ({ ayah_number: a, word_index: i, word: w, start: s, end: e, is_repetition: false });
+  const ws1 = [V(1, 1, "a", 0.2, 1), V(1, 2, "b", 1, 2)], ws2 = [V(2, 1, "c", 2, 4), V(2, 2, "d", 4, 5)];
+  const all = ws1.concat(ws2), d = { surah_number: 4, min_pause: 0.3, word_edges: "sound at stops, 3", ayahs: [{ ayah_number: 1, start: 0.2, end: 2, words: ws1 }, { ayah_number: 2, start: 2, end: 5, words: ws2 }],
+    breath_groups: [{ start_time: 0.2, end_time: 5, is_repetition: false, words: all.map((w) => Object.assign({}, w)) }] };
+  const q = { ayah_number: 2, word_index: 1, word: "c", start: 2, end: 4, quiet: [2.3, 3.2] };
+  const o = mj.ayahStop(d, q, sil), w = (x, a, i) => x.ayahs.find((y) => y.ayah_number === a).words.find((y) => y.word_index === i);
+  if (!o || w(o, 1, 2).end !== 2.3 || w(o, 2, 1).start !== 3.2 || o.breath_groups.length !== 2 || o.ayahs[1].start !== 3.2 || (o.ayah_stops || []).length !== 1) fails.push("munajjam ayahStop: " + JSON.stringify(o && o.breath_groups.map((g) => [g.start_time, g.end_time])));
+  if (mj.ayahStop(d, Object.assign({}, q, { ayah_number: 2, word_index: 2, word: "d", start: 4, end: 5 }), sil)) fails.push("munajjam ayahStop moved a place inside an ayah");
+  // a dip of 20 ms in the gap does not hide the silence just before it (an-Nisa 168-169)
+  const lv2 = new Float32Array(600).fill(-6); for (let i = 300; i < 368; i++) lv2[i] = -120; lv2[370] = -120; lv2[371] = -120; for (let i = 0; i < 20; i++) lv2[i] = -120;
+  if (!mj.silences(lv2).pause(3.7, 3.78, 0.3, 2, 5)) fails.push("munajjam pause: a dip of 20 ms in the gap hid the silence beside it");
+}
+console.log(`tazmin: ${checked} cases with the engine's spans; ${correct} correct recitations, none going back` + (fails.length ? ` — ${fails.length} failures` : ""));
+fails.slice(0, 20).forEach((x) => console.log("  " + x));
+if (!checked || fails.length) process.exit(1);

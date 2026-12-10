@@ -10,7 +10,7 @@
 (function (root) {
   "use strict";
   const s3 = (ms) => (ms == null ? null : Math.round(ms) / 1000);
-  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true. word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (tools/tazmin).";
+  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true. word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (Rased, https://github.com/ashamsITQAN/rased).";
 
   /* cutSeq(items, dur, mode, lead): sets cut_start and cut_end (seconds) on items { start, end } in time order. Before the
      first item the silence runs from the file's start, after the last to the file's end (all of it with reverb). Two items

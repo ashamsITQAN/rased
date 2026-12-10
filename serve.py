@@ -1,6 +1,6 @@
-"""Serves the repository on this computer only (127.0.0.1) for the recitation timing tool, telling the browser to check
+"""Serves the repository on this computer only (127.0.0.1) for Rased, the recitation timing tool, telling the browser to check
 every file again each time (Cache-Control: no-cache), so that an updated tool is never run from an old copy.
-Usage, from the repository's root: python tools/tazmin/serve.py [port]"""
+Usage, from the repository's root: python serve.py [port] (the page: http://localhost:8771/)"""
 import http.server
 import sys
 

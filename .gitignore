@@ -1,0 +1,7 @@
+# the Quran Lab web key of this computer: never committed
+quranlab-key.js
+# large test files (audio, copies of timing files)
+.test/
+__pycache__/
+.claude/launch.json
+.claude/settings.local.json
