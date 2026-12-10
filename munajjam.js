@@ -286,6 +286,52 @@
       .map(([w, q]) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end, quiet: [r(q[0]), r(q[1])] }));
     return cuts(out, sil);
   }
+  /* gapOwner(a, b): which of two words read on in one breath holds the sound between them, by the letter that makes it (Ahmad,
+     10 Dec: «صاحب الحرف»). The model's times leave a held ghunna or a doubled letter outside both words: at-Tawba (Badr
+     al-Turki), 293 gaps inside sentences, 86 s, the sound never quiet in them, every one a ghunna or a doubled letter.
+     "b": the second begins with a letter written doubled (مِّنَ، مُّعْرِضُونَ، النَّاسِ، الَّذِينَ) or with a hamzat al-wasl, the
+     first word's vowel running on into its silent letter (فَإِذَا انسَلَخَ). "a": the first ends with a noon or meem with no vowel
+     or a tanween, hidden or merged with its ghunna (إِن كُنتُم، مِن وَلِيٍّ، لِقَوْمٍ يَعْلَمُونَ), or with a long vowel held. null: neither. */
+  const isMark = (c) => { const o = c.charCodeAt(0); return (o >= 0x64b && o <= 0x65f) || o === 0x670 || (o >= 0x6d6 && o <= 0x6ed) || (o >= 0x8f0 && o <= 0x8ff); };
+  const letters = (w) => { const t = []; for (const c of String(w || "")) { if (/\s/.test(c)) continue; if (isMark(c)) { if (t.length) t[t.length - 1][1] += c; } else t.push([c, ""]); } return t; };
+  const SHADDA = "ّ", TANWEEN = /[ً-ࣰٍ-ࣲ]/, VOWEL = /[ً-ࣰِ-ࣲ]/;
+  function gapOwner(a, b) {
+    const B = letters(b); let i = 0; const wasl = B.length > 1 && "اٱ".includes(B[0][0]) && !B[0][1];
+    if (wasl) { i = 1; if (B.length > 2 && B[1][0] === "ل" && !B[1][1]) i = 2; }   // ال of a sun letter: not heard
+    if (i < B.length && B[i][1].includes(SHADDA)) return "b";
+    if (wasl) return "b";
+    const A = letters(a), l = A[A.length - 1]; if (!l) return null;
+    if (TANWEEN.test(l[1]) || ("اى".includes(l[0]) && !l[1] && A.length > 1 && TANWEEN.test(A[A.length - 2][1]))) return "a";
+    if ("نم".includes(l[0]) && !VOWEL.test(l[1])) return "a";
+    if ("اوىي".includes(l[0]) && !VOWEL.test(l[1]) && !l[1].includes(SHADDA)) return "a";
+    return null;
+  }
+  /* closeGaps(doc, sil, spans): no time between two words of one sentence: each gap is given to the word that holds its sound
+     (gapOwner), to both halves when neither does. The stops between sentences stay as they are, and so do the places
+     changed by hand (spans: doc.hand_spans). The sentences found again on the closed words are the same (the quiet a stop
+     needs is looked for in a window the closing only narrows). */
+  function closeGaps(doc, sil, spans) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000, S = spans || out.hand_spans || [];
+    const inHand = (t0, t1) => S.some(([x, y]) => t1 >= x - 0.001 && t0 <= y + 0.001);
+    const key = (w) => w.ayah_number + "|" + w.word_index + "|" + w.start + "|" + w.end, src = new Map();
+    out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) src.set(key(w), w); }));
+    const n = { a: 0, b: 0, both: 0 }; let secs = 0;
+    (out.breath_groups || []).forEach((g) => {
+      const ws = g.words || [], at = ws.map((w) => src.get(key(w)));   // the ayah's own words, found before any time moves
+      for (let i = 1; i < ws.length; i++) {
+        const p = ws[i - 1], w = ws[i], gap = w.start - p.end;
+        if (p.end == null || w.start == null || !(gap > 0.0005) || inHand(p.start, w.end)) continue;
+        const P = at[i - 1], W = at[i]; if (!P || !W) continue;
+        const o = gapOwner(p.word, w.word), t = o === "a" ? w.start : o === "b" ? p.end : r(p.end + gap / 2);
+        P.end = p.end = r(t); W.start = w.start = r(t); n[o || "both"] += 1; secs += gap;
+      }
+      if (ws.length) { g.start_time = ws[0].start; g.end_time = ws[ws.length - 1].end; g.duration = r(g.end_time - g.start_time); }
+    });
+    const span = (x, ws) => { const v = ws.filter((w) => w.start != null && w.end != null); if (v.length) { x.start = r(Math.min(...v.map((w) => w.start))); x.end = r(Math.max(...v.map((w) => w.end))); } };
+    out.ayahs.forEach((a) => span(a, a.words || []));
+    out.gaps_closed = { to_first: n.a, to_second: n.b, halved: n.both, seconds: r(secs) };
+    return cuts(out, sil);
+  }
   /* levels from the waveform's peaks (the min and max of every 5 ms): the loudest of each 10 ms, in dB */
   function levelsOfPeaks(P) {
     const n = Math.floor(P.max.length / 2), out = new Float32Array(n);
@@ -387,6 +433,6 @@
     out.hand_spans = spans.map((x) => x.slice());
     return out;
   }
-  const api = { handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
