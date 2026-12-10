@@ -10,6 +10,8 @@
 - **تتيح لك المراجعة بأذنك**: موجة الصوت وتحتها ثلاثة صفوف منفصلة، للآيات والجمل والكلمات. تسحب الحدود، وتضيف إعادة، وتفصل حدًّا مشتركًا. وما تعدّله بيدك يبقى كما تركته.
 - **تعمل على مراحل** يسجّلها كل ملف. فإذا تحسّنت مرحلة، أكملت الأداة الملفات القديمة وحدها، واحتفظت بنسختها السابقة.
 
+📖 **مقال يشرح ما يفعله البرنامج بالتفصيل**: [راصد: كيف تُزمَّن التلاوة آيةً وجملةً وكلمة](https://claude.ai/artifact/DNxMkzaVAoroLEdzPqXTny)
+
 المخرج ملف JSON لكل سورة بصيغة «منجم» (`breath_groups` و`ayahs` و`words` و`is_repetition`)، يعرضه تطبيق [مبين](https://mobin.app/).
 
 ## التشغيل
@@ -28,4 +30,4 @@ node tests/tazmin.test.js
 
 ---
 
-**Rased** times Quran recitations locally (ayah, breath group and word), with Quran Lab TajweedFormer's timing head and its documented engine. It records the reciter's goings back and stops, fills the gaps inside a breath group, reviews the recitation with the documented engine, and gives a waveform editor with three separate rows. Run `python serve.py 8771` and open http://localhost:8771/ in Chrome or Edge, with your Quran Lab web key in `quranlab-key.js` (git-ignored).
+**Rased** times Quran recitations locally (ayah, breath group and word), with Quran Lab TajweedFormer's timing head and its documented engine. It records the reciter's goings back and stops, fills the gaps inside a breath group, reviews the recitation with the documented engine, and gives a waveform editor with three separate rows. A detailed article (Arabic): https://claude.ai/artifact/DNxMkzaVAoroLEdzPqXTny. Run `python serve.py 8771` and open http://localhost:8771/ in Chrome or Edge, with your Quran Lab web key in `quranlab-key.js` (git-ignored).
