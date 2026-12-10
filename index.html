@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تزمين التلاوات</title>
 <script src="quranlab-key.js"></script>
-<script src="align.js?v=2"></script>
-<script src="audio.js?v=2"></script>
-<script src="munajjam.js?v=2"></script>
-<script src="editor.js?v=2"></script>
-<script src="review.js?v=2"></script>
-<script src="mp3header.js?v=2"></script>
+<script src="align.js?v=3"></script>
+<script src="audio.js?v=3"></script>
+<script src="munajjam.js?v=3"></script>
+<script src="editor.js?v=3"></script>
+<script src="review.js?v=3"></script>
+<script src="mp3header.js?v=3"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
@@ -89,55 +89,89 @@
   .ed-ay.cur { background: var(--soft); font-weight: 700; } .ed-ay.sel { outline: 2px solid var(--gold); outline-offset: -2px; }
   .ed-rv { margin: 6px 0 10px; } .ed-rv h3 { margin: 4px 0; font-size: 17px; } .ed-rv .ed-ay { grid-template-columns: 70px 1fr 90px; }
   .ed-flag { font-weight: 700; border: 1px dashed var(--gold); border-radius: 6px; padding: 2px 8px; }
+  .top { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+  .about summary { cursor: pointer; color: var(--mute); } .about[open] { flex-basis: 100%; }
+  button.ghost { border-color: var(--line); color: var(--ink); font-weight: 400; }
+  .qsum { margin: 10px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  .qsum .pill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 14px; background: var(--card); cursor: pointer; }
+  .qtools { margin-bottom: 8px; }
+  .checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 24px; } .check .hint { display: inline; }
+  #queue { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  #queue thead th { position: sticky; top: 0; background: var(--card); }
+  #queue td:nth-child(2), #queue td:nth-child(3), #queue button { white-space: nowrap; }
+  .more { margin-top: 12px; } .more summary { cursor: pointer; font-weight: 600; } .more .row { margin: 8px 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   pre { white-space: pre-wrap; direction: ltr; text-align: left; font-size: 12px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>تزمين التلاوات</h1>
-  <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف: الجملة التي بدأت بإعادة، ومن أي كلمة بدأت، والكلمات المكررة. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
+  <header class="top">
+    <h1>تزمين التلاوات</h1>
+    <details class="about"><summary>ما هذه الأداة؟</summary>
+      <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
+      <p class="lead">مراحل كل سورة بالترتيب: أزمنة الكلمات، ثم الجمل والقص، ثم مراجعة الإعادات، ثم الإعادات التي فاتت النموذج. كل ملف يحفظ المراحل التي مرّ بها، فإذا أُضيفت مرحلة أو تحسّنت أُكملت وحدها حين تفتح المجلد، والمواضع التي عدّلتها بيدك تبقى كما تركتها.</p>
+    </details>
+  </header>
 
   <section class="card">
-    <h2>الإعدادات</h2>
-    <div class="grid">
-      <div><label for="reciter">اسم القارئ أو المصحف <span class="hint">يُكتب في الملف (reciter)</span></label><input id="reciter" type="text"></div>
-      <div><label for="rcode">رمز القارئ في مرقوم <span class="hint">اختياري (reciter_code)</span></label><input id="rcode" type="text" dir="ltr"></div>
-      <div><label for="outname">مجلد الحفظ داخل مجلد المصحف <span class="hint">لا تجعله alignments حتى لا تُكتب فوق ملفات منجم</span></label><input id="outname" type="text" dir="ltr" value="alignments_tajweedformer"></div>
-      <div><label for="pause">أقصر سكتة تفصل جملتين <span class="hint">بالثواني؛ والرجوع يبدأ جملة جديدة دائمًا</span></label><input id="pause" type="number" min="0.05" step="0.05" value="0.3"></div>
-      <div><label for="back">أبعد رجوع يُبحث عنه <span class="hint">بالكلمات قبل موضع الوقف؛ ٠ = بلا رجوع</span></label><input id="back" type="number" min="0" max="40" step="1" value="12"></div>
-      <div><label for="rec">نوع التلاوة <span class="hint">يحدّد مواضع القص (cut_start و cut_end)؛ الأزمنة الحقيقية تُحفظ دائمًا</span></label>
-           <select id="rec"><option value="dry">خام بلا صدى: القص في منتصف السكتة</option><option value="reverb">فيها صدى ومؤثرات: القص قبل بدء الصوت</option></select></div>
-      <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
-      <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
-      <div><label class="check"><input id="basmala" type="checkbox" checked> في أول كل سورة البسملة <span class="hint">(إلا الفاتحة والتوبة)</span></label>
-           <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label>
-           <label class="check"><input id="rv" type="checkbox" checked> راجع التلاوة أيضًا <span class="hint">آيةً آيةً بمحرّك Quran Lab؛ يضاعف وقت النموذج</span></label></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>التزمين</h2>
     <div class="row">
       <button id="pick" class="main">📁 اختر مجلد المصحف</button>
-      <span class="hint">أو</span>
-      <label class="row" style="margin:0">ملف واحد: <input id="file" type="file" accept="audio/*" style="width:auto"></label>
-      <select id="surah" aria-label="سورة الملف الواحد" style="width:auto"></select>
-      <button id="one">زمّن الملف</button>
+      <button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء</button>
+      <button id="qopen" hidden>📋 السور</button>
+      <button id="setopen" class="ghost">⚙ الإعدادات</button>
     </div>
-    <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
-    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد، بـ«أقصر سكتة» المكتوبة في الإعدادات أعلاه؛ أزمنة الكلمات والآيات تبقى كما هي، إلا الإعادات التي لم يرصدها النموذج ويتفق فيها مقياسان على كلمة الرجوع فتُضاف (تحتاج النموذج)، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
-    <p id="eta" class="hint" aria-live="polite"></p>
+    <p id="qsum" class="qsum" hidden></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
     <progress id="total" hidden></progress>
-    <div id="queue"></div>
+    <p id="eta" class="hint" aria-live="polite"></p>
   </section>
 
   <section class="card">
     <h2>المراجعة</h2>
-    <div class="row"><button id="openrev">افتح ملف تزمين وصوته للمراجعة</button><span class="hint">ملف منجم أو ملف هذه الأداة. أو اضغط «راجع» أمام أي سورة في الطابور.</span></div>
+    <div class="row">
+      <label for="revpick" class="sr">السورة</label>
+      <select id="revpick" style="width:auto;min-width:240px" disabled><option>اختر مجلد المصحف أولًا</option></select>
+      <button id="revgo" class="main" disabled>✎ راجع</button>
+      <span class="hint">أو</span>
+      <button id="openrev" class="ghost">افتح ملف تزمين وصوته من مكان آخر</button>
+    </div>
     <div id="editor"></div>
   </section>
+  <dialog id="qdlg" class="ed-dlg" aria-labelledby="qdlg-h">
+    <div class="ed-dlg-h"><h2 id="qdlg-h">سور المجلد</h2><button id="qclose" aria-label="أغلق">✕</button></div>
+    <div class="row qtools">
+      <input id="qfind" type="search" placeholder="ابحث باسم السورة أو رقمها" style="width:auto;flex:1;min-width:180px">
+      <select id="qfilter" style="width:auto"><option value="">كل السور</option><option value="todo">لم تُزمَّن</option><option value="old">تنقصها مراحل</option><option value="hand">عدّلتها بيدك</option><option value="done">مكتملة</option><option value="err">فيها خطأ</option></select>
+    </div>
+    <div id="queue"></div>
+  </dialog>
+  <dialog id="setdlg" class="ed-dlg" aria-labelledby="setdlg-h">
+    <div class="ed-dlg-h"><h2 id="setdlg-h">الإعدادات</h2><button id="setclose" aria-label="أغلق">✕</button></div>
+    <p class="hint">تُحفظ على هذا الحاسب وتبقى في المرة القادمة.</p>
+    <div class="grid">
+      <div><label for="reciter">اسم القارئ أو المصحف <span class="hint">يُكتب في الملف (reciter)</span></label><input id="reciter" type="text"></div>
+      <div><label for="rcode">رمز القارئ في مرقوم <span class="hint">اختياري (reciter_code)</span></label><input id="rcode" type="text" dir="ltr"></div>
+      <div><label for="outname">مجلد الحفظ داخل مجلد المصحف <span class="hint">لا تجعله alignments حتى لا تُكتب فوق ملفات منجم</span></label><input id="outname" type="text" dir="ltr" value="alignments_tajweedformer"></div>
+      <div><label for="pause">أقصر سكتة تفصل جملتين <span class="hint">بالثواني. إذا غيّرتها أُعيدت الجمل لكل سورة حين تفتح المجلد</span></label><input id="pause" type="number" min="0.05" step="0.05" value="0.3"></div>
+      <div><label for="back">أبعد رجوع يُبحث عنه <span class="hint">بالكلمات قبل موضع الوقف؛ ٠ = بلا رجوع</span></label><input id="back" type="number" min="0" max="40" step="1" value="12"></div>
+      <div><label for="rec">نوع التلاوة <span class="hint">يحدّد مواضع القص؛ الأزمنة الحقيقية تُحفظ دائمًا</span></label>
+           <select id="rec"><option value="dry">خام بلا صدى: القص في منتصف السكتة</option><option value="reverb">فيها صدى ومؤثرات: القص قبل بدء الصوت</option></select></div>
+      <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
+      <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
+      <div class="checks"><label class="check"><input id="basmala" type="checkbox" checked> في أول كل سورة البسملة <span class="hint">(إلا الفاتحة والتوبة)</span></label>
+           <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label>
+           <label class="check"><input id="rv" type="checkbox" checked> راجع التلاوة أيضًا <span class="hint">آيةً آيةً بمحرّك Quran Lab؛ يضاعف وقت النموذج</span></label></div>
+    </div>
+    <details class="more"><summary>أدوات أخرى</summary>
+      <div class="row"><label class="row" style="margin:0">زمّن ملفًا واحدًا: <input id="file" type="file" accept="audio/*" style="width:auto"></label>
+        <select id="surah" aria-label="سورة الملف الواحد" style="width:auto"></select><button id="one">زمّن الملف</button></div>
+      <div class="row"><button id="recut" hidden>✂ أعد كل المراحل بعد أزمنة الكلمات للسور المزمّنة</button></div>
+      <p id="recutnote" class="hint" hidden>لا تحتاجه عادةً: السورة التي تنقصها مرحلة تُكمَل وحدها حين تفتح المجلد، والمواضع التي عدّلتها بيدك تبقى. استعمله لسورة عدّلتها بيدك قبل أن تسجّل الأداة مواضع التعديل (هذه لا تُكمَل وحدها). أزمنة الكلمات والآيات تبقى، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب».</p>
+      <div class="row"><button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button></div><p id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</p>
+    </details>
+  </dialog>
   <pre id="dev" hidden></pre>
 </main>
 <script>
@@ -164,7 +198,7 @@ function lengthOf(file) {   // seconds, from the file's header, by the browser
   });
 }
 function paintEta(run) {
-  const todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && q.state !== "done" && q.state !== "err");
+  const todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && !(q.state === "old" && $("#skip").checked) && q.state !== "done" && q.state !== "err" && !(q.state === "run" && q.finishing));
   const all = queue.reduce((s, q) => s + (q.len || 0), 0), left = todo.reduce((s, q) => s + (q.len || 0) * (q.state === "run" ? 1 - (q.part || 0) : 1), 0);
   if (!queue.length) { $("#eta").textContent = ""; return; }
   const unknown = queue.some((q) => q.len == null) ? " (جارٍ حساب مدة الملفات…)" : "";
@@ -229,6 +263,43 @@ async function plan(surah, basmala) {   // the expected units of the surah, ayah
   return { P, pw, words };
 }
 
+/* The stages of a timing, in order (Ahmad, 10 Dec: «دائما اعمل الحل الجذري لا المؤقت»). Each file records the version of
+   every stage it went through (doc.stages). When a stage is made better its v goes up here, and a file made before is
+   finished by itself, from the first stage it lacks, when its folder is opened: no button to remember. words is the model
+   over the whole surah (only a new timing gives it); the others work on the file and its sound. A file without stages was
+   made before they were recorded: its words are there, the rest is done again. Changing the shortest pause makes the
+   sentences (and all after them) be done again. A file edited by hand (method "+manual") is never finished by itself: its
+   edits would be lost; the recompute button still does it, keeping the old copy. */
+const STAGES = [
+  { key: "words", v: 1, name: "أزمنة الكلمات" },
+  { key: "sentences", v: 1, name: "الجمل والقص" },
+  { key: "recheck", v: 1, name: "مراجعة الإعادات" },
+  { key: "auto", v: 1, name: "الإعادات التي فاتت النموذج" },
+];
+const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
+function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
+  const had = doc.stages || { words: 1 };
+  let i = STAGES.findIndex((x) => (had[x.key] || 0) < x.v);
+  if (pauseMs != null && Math.abs((doc.min_pause || 0.3) - pauseMs / 1000) > 1e-9 && (i < 0 || i > 1)) i = 1;
+  return i;
+}
+// edited by hand before the places were recorded (hand_spans): which places is not known, so the whole file is the reviewer's
+const byHand = (doc) => /manual/.test(doc.method || "") && !Array.isArray(doc.hand_spans);
+const stageNames = (i) => STAGES.slice(i).map((x) => x.name).join("، ");
+/* finishStages: the stages from index from (1 or more) on, each recorded in doc.stages once it is done; one that cannot be
+   done (no connection for the model) stops there with its error, and the file keeps what it had. */
+async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
+  let d = doc; const mark = (k) => { d.stages = Object.assign({ words: 1 }, d.stages || {}, { [k]: STAGES.find((x) => x.key === k).v }); };
+  if (from <= 1) {   // the shortest pause is the one set now; with a new one the words' edges at the stops are measured again
+    const mp = pauseMs / 1000, same = Math.abs((d.min_pause || 0.3) - mp) < 1e-9;
+    d = Munajjam.regroup(same ? d : Object.assign({}, d, { min_pause: mp, word_edges: undefined }), sil); mark("sentences");
+  }
+  if (from <= 2) { if ((d.breath_groups || []).some((g) => g.is_repetition)) { await ready(); d = await recheckBacks(d, await getFile(), sil, audio, onStep); } mark("recheck"); }
+  if (from <= 3) { if ((d.doubts || []).length) { await ready(); d = await autoRepeats(d, await getFile(), sil, audio, onStep); } mark("auto"); }
+  // the places the reviewer changed by hand stay as the reviewer left them
+  if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
+  return d;
+}
 /* One file: takes of about five minutes cut where it is quietest, each heard by the model and aligned from where the one
    before ended; then the spoken words in time order, with every going back. */
 async function timeFile(file, surah, o, onStep, reopen) {
@@ -280,10 +351,9 @@ async function timeFile(file, surah, o, onStep, reopen) {
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file, null, reopen);
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
-  const silAll = Munajjam.silences(levels);
-  doc = await recheckBacks(doc, file, silAll, audio, (t) => onStep(t, 1));
-  doc = await autoRepeats(doc, file, silAll, audio, (t) => onStep(t, 1));
-  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=2", location.href).href, onStep, stop: () => cancelled });
+  doc.stages = { words: STAGES[0].v, sentences: STAGES[1].v };
+  doc = await finishStages(doc, 2, async () => file, audio, Munajjam.silences(levels), o.pauseMs, (t) => onStep(t, 1));
+  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }
 
@@ -312,50 +382,109 @@ async function pick() {
   queue.sort((a, b) => a.surah - b.surah || a.name.localeCompare(b.name));
   if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
   const out = await outDir(false);
-  if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) { q.state = "had"; q.note = "مزمّنة من قبل"; }
+  if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) {
+    q.state = "had"; q.note = "مزمّنة من قبل";
+    try {
+      const doc = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text()), i = lacking(doc, opts().pauseMs);
+      if (i === 0) { q.state = "wait"; q.note = "تُزمَّن من جديد: تحسّنت طريقة أزمنة الكلمات"; }
+      else if (i > 0 && byHand(doc)) q.hand = true, q.note = "عدّلتها بيدك، فلم تُكمَل وحدها كي لا تضيع تعديلاتك. تنقصها: " + stageNames(i);
+      else if (i > 0) { q.state = "old"; q.from = i; q.note = "تنقصها: " + stageNames(i); }
+    } catch (e) { console.warn("[tazmin] stages", q.name, e); }
+  }
   { const od = await outDir(false); let n = 0; if (od) for await (const [nm] of od.entries()) if (/\.json$/i.test(nm)) n += 1; $("#recut").hidden = $("#recutnote").hidden = !n; }
   paintQueue(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
   (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
-  say(queue.length ? "في المجلد " + AR(queue.length) + " ملفًا صوتيًا. اضغط «ابدأ تزمين المجلد»." : "لم أجد في المجلد ملفات صوتية.");
+  const nT = queue.filter((q) => q.surah && q.state === "wait").length, nO = queue.filter((q) => q.state === "old").length;
+  $("#start").hidden = !nT && $("#skip").checked;
+  say(!queue.length ? "لم أجد في المجلد ملفات صوتية." : nO && $("#skip").checked ? "تُكمَل الآن مراحل " + AR(nO) + " سورة زُمّنت من قبل." + (nT ? " وبعدها اضغط «ابدأ تزمين المجلد» لتزمين " + AR(nT) + " سورة." : "")
+    : nT ? "اضغط «ابدأ تزمين المجلد» لتزمين " + AR(nT) + " سورة." : "كل السور مزمّنة ومراحلها مكتملة. اختر سورة في «المراجعة».");
+  // the files made before the stages they lack are finished at once, by themselves (not when the reviewer asked for them
+  // all to be timed again: then «ابدأ» does it)
+  if ($("#skip").checked && queue.some((q) => q.state === "old")) runQueue(true);
 }
 async function outDir(create) { try { return await dirHandle.getDirectoryHandle($("#outname").value.trim() || "alignments_tajweedformer", { create }); } catch (e) { return null; } }
 async function exists(dir, name) { try { await dir.getFileHandle(name); return true; } catch (e) { return false; } }
-const STATE = { wait: ["في الانتظار", ""], had: ["✓ مزمّنة من قبل", "st-done"], run: ["⏳ تُزمَّن الآن", "st-run"], done: ["✓ تمّت", "st-done"], err: ["✗ خطأ", "st-err"], skip: ["⤼ تُركت", ""] };
+const STATE = { wait: ["في الانتظار", ""], had: ["✓ مزمّنة من قبل", "st-done"], old: ["◐ تنقصها مراحل", "st-run"], run: ["⏳ تُزمَّن الآن", "st-run"], done: ["✓ تمّت", "st-done"], err: ["✗ خطأ", "st-err"], skip: ["⤼ تُركت", ""] };
+// what the list shows of each file, with a sign and a word each (not colour alone)
+const KIND = { todo: "○ لم تُزمَّن", run: "⏳ يعمل الآن", old: "◐ تنقصها مراحل", hand: "✎ عدّلتها بيدك", done: "✓ مكتملة", err: "✗ خطأ" };
+const kindOf = (q) => (q.state === "run" ? "run" : q.state === "err" ? "err" : q.state === "old" ? "old" : q.state === "had" && q.hand ? "hand" : q.state === "had" || q.state === "done" ? "done" : "todo");
+const timed = (q) => q.surah && ["had", "done", "old"].includes(q.state);
+const digits = (t) => t.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 function paintQueue() {
+  const f = digits($("#qfind").value.trim()), k = $("#qfilter").value;
+  const show = queue.filter((q) => (!k || kindOf(q) === k) && (!f || (q.surah && (String(q.surah) === f || norm(META.surahs[q.surah].name).includes(norm(f)))) || q.name.includes(f)));
   const t = document.createElement("table");
-  t.innerHTML = "<thead><tr><th>الملف</th><th>السورة</th><th>المدة</th><th>الحال</th><th>ملاحظة</th><th></th></tr></thead>";
+  t.innerHTML = "<thead><tr><th>السورة</th><th>الحال</th><th>المدة</th><th>ملاحظة</th><th></th></tr></thead>";
   const tb = document.createElement("tbody");
-  queue.forEach((q) => {
-    const tr = document.createElement("tr"), [txt, cls] = STATE[q.state];
-    tr.innerHTML = `<td dir="ltr" style="text-align:right">${q.name}</td><td>${q.surah ? AR(q.surah) + " · " + META.surahs[q.surah].name : "؟ (لم أعرف رقمها من الاسم)"}</td><td>${q.len ? hm(q.len) : ""}</td><td class="${cls}">${txt}</td><td>${q.note || ""}</td><td></td>`;
-    if (q.state === "done" || q.state === "had") { const b = document.createElement("button"); b.textContent = "راجع"; b.onclick = () => review(q); tr.lastChild.append(b); }
+  show.forEach((q) => {
+    const tr = document.createElement("tr"), kd = kindOf(q), cls = { run: "st-run", old: "st-run", hand: "st-run", done: "st-done", err: "st-err" }[kd] || "";
+    tr.innerHTML = `<td>${q.surah ? AR(q.surah) + " · " + META.surahs[q.surah].name : "؟ (لم أعرف رقمها من الاسم)"}<div class="nm" dir="ltr" style="text-align:right">${q.name}</div></td><td class="${cls}">${KIND[kd]}</td><td>${q.len ? hm(q.len) : ""}</td><td>${q.note || ""}</td><td></td>`;
+    tr.firstChild.querySelector(".nm").className = "hint";
+    if (timed(q)) { const b = document.createElement("button"); b.textContent = "✎ راجع"; b.onclick = () => { $("#qdlg").close(); review(q); }; tr.lastChild.append(b); }
     tb.append(tr);
   });
-  t.append(tb); $("#queue").innerHTML = ""; $("#queue").append(t);
+  t.append(tb); $("#queue").innerHTML = ""; $("#queue").append(show.length ? t : Object.assign(document.createElement("p"), { className: "hint", textContent: "لا سور هنا." }));
+  // the summary: one pill a kind, each opening the list on it
+  const sum = $("#qsum"); sum.innerHTML = ""; sum.hidden = !queue.length; $("#qopen").hidden = !queue.length;
+  if (queue.length) {
+    sum.append(Object.assign(document.createElement("span"), { textContent: "في المجلد " + AR(queue.length) + " سورة:" }));
+    Object.keys(KIND).forEach((kk) => { const n = queue.filter((q) => kindOf(q) === kk).length; if (!n) return;
+      const b = document.createElement("button"); b.className = "pill"; b.textContent = KIND[kk] + " " + AR(n); b.onclick = () => { $("#qfilter").value = kk; paintQueue(); $("#qdlg").showModal(); }; sum.append(b); });
+  }
+  // the surahs to review
+  const sel = $("#revpick"), was = sel.value, list = queue.filter(timed);
+  sel.innerHTML = ""; sel.disabled = $("#revgo").disabled = !list.length;
+  if (!list.length) sel.append(new Option(queue.length ? "لا سورة مزمّنة بعد" : "اختر مجلد المصحف أولًا", ""));
+  list.forEach((q) => sel.append(new Option(AR(q.surah) + " · " + META.surahs[q.surah].name + "  " + KIND[kindOf(q)].split(" ")[0], q.name)));
+  if (list.some((q) => q.name === was)) sel.value = was;
 }
-async function runQueue() {
+async function runQueue(onlyOld) {
   if (busy) return; busy = true; cancelled = false; paused = false;
   $("#start").disabled = true; $("#pausebtn").hidden = false; $("#cancel").hidden = false;
   let lock = null; try { lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the computer may sleep */ }
-  const o = opts(), out = await outDir(true), todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && q.state !== "done");
+  const o = opts(), out = await outDir(true), skip = $("#skip").checked;
+  // the files lacking stages first (each a few minutes), then the ones to time
+  const todo = queue.filter((q) => q.surah && q.state === "old" && skip).concat(onlyOld === true ? [] : queue.filter((q) => q.surah && !((q.state === "had" || q.state === "old") && skip) && q.state !== "done"));
   let n = 0; prog("#total", 0); const run0 = performance.now(), ticker = setInterval(() => paintEta(run0), 5000); paintEta(run0);
   for (const q of todo) {
     if (cancelled) break;
-    q.state = "run"; q.note = ""; paintQueue(); const t0 = performance.now();
+    const fin = q.state === "old" && skip;
+    q.state = "run"; q.finishing = fin; q.note = fin ? "تُكمَل مراحلها" : ""; paintQueue(); const t0 = performance.now();
     try {
+      if (fin) { const d = await finishFile(q, out, o); q.state = "done"; q.finishing = false; q.note = "✓ أُكملت مراحلها: " + AR(d.total_breath_groups) + " جملة، " + AR(d.total_repetitions) + " رجوع — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث"; n += 1; prog("#total", n / todo.length); paintQueue(); continue; }
       const file = await q.h.getFile();
       if (q.len == null) q.len = await lengthOf(file);
       const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); q.part = o.review ? (/المراجعة/.test(t) ? SPEED.time / (SPEED.time + SPEED.review) + (p || 0) * SPEED.review / (SPEED.time + SPEED.review) : (p || 0) * SPEED.time / (SPEED.time + SPEED.review)) : p || 0; }, () => q.h.getFile());
       ran.audio += doc.audio_duration || q.len || 0; ran.secs += (performance.now() - t0) / 1000;
       const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
       q.state = "done"; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
-    } catch (e) { console.error(e); if (e.code === "cancelled") { q.state = "wait"; break; } q.state = "err"; q.note = qlSay(e); }
+    } catch (e) { console.error(e); const was = q.finishing ? "old" : "wait"; q.finishing = false; if (e.code === "cancelled") { q.state = was; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
   }
   clearInterval(ticker); paintEta();
   if (lock) lock.release().catch(() => {});
   busy = false; prog("#prog", null); $("#start").disabled = false; $("#pausebtn").hidden = true; $("#cancel").hidden = true;
-  say(cancelled ? "أُلغي الطابور." : "انتهى المجلد: " + AR(queue.filter((q) => q.state === "done").length) + " سورة زُمّنت الآن. الملفات في مجلد «" + ($("#outname").value || "alignments_tajweedformer") + "».");
+  const left = queue.filter((q) => q.state === "wait" && q.surah).length;
+  say(cancelled ? "أُلغي الطابور." : "انتهى: " + AR(queue.filter((q) => q.state === "done").length) + " سورة زُمّنت أو أُكملت مراحلها الآن. الملفات في مجلد «" + ($("#outname").value || "alignments_tajweedformer") + "»." + (onlyOld === true && left ? " بقي " + AR(left) + " ملفًا لم يُزمَّن: اضغط «ابدأ تزمين المجلد»." : ""));
+}
+/* finishFile: the stages a file made before lacks (q.from on), from its sound; the copy before is kept in
+   «قبل_إعادة_الحساب» (the first one kept stays: the file before any of this). */
+async function finishFile(q, out, o) {
+  const fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text());
+  const nm = META.surahs[q.surah].name, step = (t) => say(nm + " — إكمال المراحل: " + t);
+  step("قراءة الصوت…");
+  const audio = await TazminAudio.openAudio(await q.h.getFile(), () => q.h.getFile());
+  const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks((p) => { step("قراءة الصوت " + AR(Math.round(p * 100)) + "٪"); prog("#prog", p); })));
+  if (!sil) throw Object.assign(new Error("الصوت قصير جدًا"), { code: "short" });
+  const nd = await finishStages(doc, Math.max(1, q.from || 1), () => q.h.getFile(), audio, sil, o.pauseMs, step);
+  await keepOld(out, outFile(q.surah), doc);
+  const w = await fh.createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
+  return nd;
+}
+async function keepOld(out, nm, doc) {
+  const keep = await out.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
+  if (await exists(keep, nm)) return;
+  const w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
 }
 async function review(q) {
   const out = await outDir(false), fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text()), file = await q.h.getFile();
@@ -456,6 +585,7 @@ async function recheckBacks(doc, file, sil, audio, onStep) {
       // none before it (caught late, at-Tawba 16 and 94, or never there), at the stop the reading truly went on or back from
       const q = sil.quiet(t0 - 30, t0 + 0.02, dq).pop(); if (!q) continue;
       const s0 = Math.min(q[1], t0);
+      if ((doc.hand_spans || []).some(([x, y]) => t1 > x && s0 < y)) continue;   // a place changed by hand
       const k0 = flat.findIndex((w) => w.start >= s0 - 0.02); if (k0 <= 0) continue;
       let k = k0 - 1; while (k >= 0 && flat[k].is_repetition) k -= 1; if (k < 0) continue;
       const P = flat[k], inG = flat.filter((w) => w.start >= s0 - 0.02 && w.start < t1), L = inG[inG.length - 1], first = inG.find((w) => w.is_repetition) || inG[0];
@@ -494,6 +624,7 @@ async function autoRepeats(doc, file, sil, audio, onStep) {
   const list = (doc.doubts || []).slice();
   for (const [i, d] of list.entries()) {
     if (onStep) onStep("إعادة محتملة " + AR(i + 1) + " من " + AR(list.length) + ": آية " + AR(d.ayah_number) + "…");
+    if ((doc.hand_spans || []).some(([x, y]) => d.end > x && d.start < y)) continue;   // a place changed by hand
     try {
       const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
       if (f && f.agree) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
@@ -515,14 +646,15 @@ async function openEditor(doc, file, save) {
 /* A length header (Xing for a variable bitrate, Info for a constant one) for each MP3 of the folder that has none, written
    as a copy into a subfolder: the frames are not touched, so the samples and the timings stay the same (mp3header.js). The
    copy is another file, with its own SHA-256: time the copies if they are the files that will be published. */
-/* Sentences and cuts again, from the sound, for the surahs this folder has timed already (files made before the pauses were
-   taken from the sound, 9 Dec): the word and ayah times are kept; the old file is kept in a subfolder. */
+/* Every stage after the words again, from the sound, for all the surahs this folder has timed: for a new shortest pause, or
+   for files edited by hand (which are not finished by themselves). The word and ayah times are kept; the old file is kept in
+   a subfolder. Files that only lack stages need not this: they are finished when the folder is opened (STAGES). */
 async function recutAll() {
   if (busy) return; busy = true; $("#recut").disabled = true; let done = 0, skipped = [];
   try {
     const od = await outDir(false); if (!od) return;
     const names = []; for await (const [nm, h] of od.entries()) if (h.kind === "file" && /\.json$/i.test(nm)) names.push(nm);
-    names.sort(); let keep = null;
+    names.sort();
     for (const [i, nm] of names.entries()) {
       const doc = JSON.parse(await (await (await od.getFileHandle(nm)).getFile()).text());
       let ah = null; try { ah = await dirHandle.getFileHandle(doc.audio_file); } catch (e) {}
@@ -532,19 +664,12 @@ async function recutAll() {
       const audio = await TazminAudio.openAudio(await ah.getFile(), () => ah.getFile());
       const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks(step)));
       if (!sil) { skipped.push(nm + " (الصوت قصير جدًا)"); continue; }
-      // the shortest pause is the one set now, so a surah timed with another (at-Tawba at 1 s, Ahmad) is redone with it;
-      // with a new one, the stops change, and the words' edges at them are measured again
-      const mp = opts().pauseMs / 1000, same = Math.abs((doc.min_pause || 0.3) - mp) < 1e-9;
-      let nd = Munajjam.regroup(same ? doc : Object.assign({}, doc, { min_pause: mp, word_edges: undefined }), sil);
-      // the places to listen to where the going back is clear are added as it (with the model)
-      if ((nd.breath_groups || []).some((g) => g.is_repetition)) { try { await ready(); nd = await recheckBacks(nd, await ah.getFile(), sil, audio, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t)); } catch (e) { console.warn("[tazmin] recheckBacks", e); } }
-      if ((nd.doubts || []).length) { try { await ready(); nd = await autoRepeats(nd, await ah.getFile(), sil, audio, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t)); } catch (e) { console.warn("[tazmin] autoRepeats", e); } }
-      keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
-      let kept = false; try { await keep.getFileHandle(nm); kept = true; } catch (e) {}   // the first copy kept is the one before any of this
-      let w; if (!kept) { w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close(); }
-      w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
+      // every stage after the words again, with the shortest pause set now (at-Tawba at 1 s, Ahmad), a file edited by hand too
+      const nd = await finishStages(doc, 1, () => ah.getFile(), audio, sil, opts().pauseMs, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t));
+      await keepOld(od, nm, doc);
+      const w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
       done += 1;
-      const q = queue.find((x) => x.name === doc.audio_file); if (q) { q.note = "✓ أُعيد حسابها: " + AR(doc.total_breath_groups) + " جملة ← " + AR(nd.total_breath_groups); paintQueue(); }
+      const q = queue.find((x) => x.name === doc.audio_file); if (q) { if (q.state === "old") q.state = "had"; q.note = "✓ أُعيد حسابها: " + AR(doc.total_breath_groups) + " جملة ← " + AR(nd.total_breath_groups); paintQueue(); }
     }
     say("أُعيد حساب الجمل والقص لـ" + AR(done) + " سورة من الصوت." + (skipped.length ? " لم تُحسب: " + skipped.join("، ") + "." : "") + " النسخ القديمة في «قبل_إعادة_الحساب».");
   } catch (e) { console.error(e); say(qlSay(e)); }
@@ -595,6 +720,14 @@ async function openForReview() {
   } catch (e) { if (e.name !== "AbortError") say("تعذّر فتح الملف: " + e.message); }
 }
 $("#hdr").onclick = addHeaders;
+$("#qopen").onclick = () => { $("#qfilter").value = ""; paintQueue(); $("#qdlg").showModal(); };
+$("#qclose").onclick = () => $("#qdlg").close(); $("#setopen").onclick = () => $("#setdlg").showModal(); $("#setclose").onclick = () => $("#setdlg").close();
+$("#qfind").oninput = $("#qfilter").onchange = () => paintQueue();
+$("#revgo").onclick = () => { const q = queue.find((x) => x.name === $("#revpick").value); if (q) review(q); };
+// the settings stay on this computer (not the reciter's name and code, nor where the reading starts: those are of one mushaf)
+const KEEP = ["outname", "pause", "back", "rec", "lead", "basmala", "skip", "rv"];
+try { const v = JSON.parse(localStorage.getItem("tazmin.settings") || "{}"); KEEP.forEach((id) => { if (!(id in v)) return; const e = $("#" + id); if (e.type === "checkbox") e.checked = !!v[id]; else e.value = v[id]; }); } catch (e) { /* none kept */ }
+KEEP.forEach((id) => $("#" + id).addEventListener("change", () => { const v = {}; KEEP.forEach((x) => { const e = $("#" + x); v[x] = e.type === "checkbox" ? e.checked : e.value; }); try { localStorage.setItem("tazmin.settings", JSON.stringify(v)); } catch (e) { /* private window */ } }));
 $("#recut").onclick = recutAll;
 $("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one; $("#openrev").onclick = openForReview;
 $("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };

@@ -421,7 +421,7 @@
     }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
-      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
+      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); d.hand_spans = Munajjam.handSpans(S.origDoc, d); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
       catch (e) { status.textContent = "✗ لم يُحفظ: " + e.message; }
     }
 

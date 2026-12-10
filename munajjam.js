@@ -181,7 +181,8 @@
     out.ayahs.forEach((a) => { const t = ay.get(a.ayah_number); if (t) { a.start = r(t.start); a.end = r(t.end); } });
     if (out.basmala && ay.has(0)) { out.basmala.start = r(ay.get(0).start); out.basmala.end = r(ay.get(0).end); }
     const list = T.words.map((w) => Object.assign({}, w)).sort((x, y) => x.start - y.start);
-    const place = (w, ayah) => { const t = list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word); if (t) { t.used = true; w.start = r(t.start); w.end = r(t.end); } };
+    // a word read twice is matched to the reading it is (first, or read again), so the two never swap their times
+    const place = (w, ayah) => { const t = list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word && x.rep === !!w.is_repetition) || list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word); if (t) { t.used = true; w.start = r(t.start); w.end = r(t.end); } };
     if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => place(w, 0));
     out.ayahs.forEach((a) => a.words.forEach((w) => place(w, a.ayah_number)));
     const flat = []; out.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((x, y) => x.start - y.start);
@@ -352,6 +353,40 @@
     gs.forEach((g, i) => { g.is_repetition = !i && !!(words[0] && words[0].is_repetition); g.words = []; });
     return out;
   }
-  const api = { replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  /* handSpans(before, after): where a reviewer changed the file by hand, as stretches of seconds [[a, b], ...]: every word,
+     ayah or sentence whose times (or whose being read again) are not the same in both, with those recorded before
+     (before.hand_spans). Kept in the file, so a stage the tool does again later leaves those places as the reviewer left them
+     (keepHand). */
+  function handSpans(before, after) {
+    const A = toTiers(before), B = toTiers(after), out = (before.hand_spans || []).map((x) => x.slice()), eq = (x, y) => Math.abs(x - y) < 0.0015;
+    const diff = (P, Q, same) => P.forEach((x) => { if (!Q.some((y) => same(x, y) && eq(x.start, y.start) && eq(x.end, y.end))) out.push([x.start, x.end]); });
+    const sw = (x, y) => x.ayah === y.ayah && x.index === y.index && x.rep === y.rep, sa = (x, y) => x.ayah === y.ayah, sg = (x, y) => x.rep === y.rep;
+    diff(A.words, B.words, sw); diff(B.words, A.words, sw); diff(A.ayahs, B.ayahs, sa); diff(B.ayahs, A.ayahs, sa); diff(A.groups, B.groups, sg); diff(B.groups, A.groups, sg);
+    out.sort((x, y) => x[0] - y[0]); const m = [];
+    out.forEach(([x, y]) => { if (m.length && x <= m[m.length - 1][1] + 0.001) m[m.length - 1][1] = Math.max(m[m.length - 1][1], y); else m.push([x, y]); });
+    return m.map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+  }
+  /* keepHand(nd, old, spans): the file the tool made again (nd), with every place changed by hand (spans) as it was in old.
+     Each place is widened to whole sentences of both files, so the sentences inside are old's and those outside nd's; the
+     words that begin inside, the ayah edges inside and the sentences inside are old's. */
+  function keepHand(nd, old, spans) {
+    if (!spans || !spans.length) return nd;
+    const out = JSON.parse(JSON.stringify(nd)), G1 = old.breath_groups || [], G2 = out.breath_groups || [], all = G1.concat(G2);
+    const R = spans.map(([a, b]) => { let A = a, B = b, ch = true;
+      while (ch) { ch = false; for (const g of all) if (g.end_time > A && g.start_time < B && (g.start_time < A - 1e-6 || g.end_time > B + 1e-6)) { A = Math.min(A, g.start_time); B = Math.max(B, g.end_time); ch = true; } }
+      return [A, B]; }).sort((x, y) => x[0] - y[0]);
+    const inR = (t) => t != null && R.some(([A, B]) => t >= A - 1e-6 && t < B - 1e-6), over = (g) => R.some(([A, B]) => g.end_time > A + 1e-6 && g.start_time < B - 1e-6);
+    const put = (to, from) => { if (!to || !from) return; to.words = (to.words || []).filter((w) => !inR(w.start)).concat((from.words || []).filter((w) => inR(w.start)).map((w) => JSON.parse(JSON.stringify(w)))).sort((p, q) => (p.start == null ? 1e12 : p.start) - (q.start == null ? 1e12 : q.start));
+      if (inR(from.start)) to.start = from.start; if (inR(from.end) || R.some(([A, B]) => Math.abs(from.end - B) < 1e-6)) to.end = from.end; };
+    out.ayahs.forEach((a) => put(a, (old.ayahs || []).find((x) => x.ayah_number === a.ayah_number)));
+    if (out.basmala && old.basmala) put(out.basmala, old.basmala);
+    out.breath_groups = G2.filter((g) => !over(g)).concat(G1.filter(over).map((g) => JSON.parse(JSON.stringify(g)))).sort((p, q) => p.start_time - q.start_time);
+    out.breath_groups.forEach((g, i) => { g.group_index = i + 1; });
+    out.total_breath_groups = out.breath_groups.length; out.total_repetitions = out.breath_groups.filter((g) => g.is_repetition).length;
+    out.doubts = (out.doubts || []).filter((d) => !inR(d.start));
+    out.hand_spans = spans.map((x) => x.slice());
+    return out;
+  }
+  const api = { handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
