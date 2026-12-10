@@ -65,6 +65,15 @@
   .ed-dq { display: grid; grid-template-columns: 1fr auto; } .ed-dq .ed-rp-add { border-radius: 0; border-bottom: 1px solid var(--line); }
   .ed-rp { border: 2px solid var(--gold); border-radius: 8px; padding: 8px 10px; margin: 6px 0; } .ed-rp p { margin: 4px 0; }
   .ed-rp-words { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .ed-track { position: relative; height: 16px; margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); direction: ltr; cursor: pointer; touch-action: none; }
+  .ed-track.off { visibility: hidden; height: 4px; margin: 0; }
+  .ed-thumb { position: absolute; top: 1px; bottom: 1px; border-radius: 7px; background: var(--g); opacity: .75; cursor: grab; }
+  .ed-thumb:active { cursor: grabbing; opacity: 1; }
+  .ed-fold { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; } .ed-fold summary { cursor: pointer; padding: 6px 10px; font-weight: 700; }
+  .ed-fold[open] summary { border-bottom: 1px solid var(--line); } .ed-fold > .hint { margin: 6px 10px; }
+  .ed-dlg { width: min(900px, 94vw); max-height: 86vh; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; background: var(--bg, var(--card)); color: var(--ink); }
+  .ed-dlg::backdrop { background: rgba(0,0,0,.45); } .ed-dlg-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .ed-fold h3 { margin: 0; padding: 6px 10px; font-size: 16px; border-bottom: 1px solid var(--line); }
   .ed-listbar { display: flex; gap: 6px; margin-bottom: 6px; } .ed-listbar button[aria-checked="true"] { outline: 2px solid var(--gold); }
   .ed-list { position: relative; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .ed-text { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--card); }
@@ -116,7 +125,7 @@
       <button id="one">زمّن الملف</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء الطابور</button></div>
-    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد، بـ«أقصر سكتة» المكتوبة في الإعدادات أعلاه؛ أزمنة الكلمات والآيات تبقى كما هي، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
+    <div class="row" style="margin-top:10px"><button id="recut" hidden>✂ أعد حساب الجمل والقص للسور المزمّنة</button><span id="recutnote" class="hint" hidden>من الصوت دون تزمين جديد، بـ«أقصر سكتة» المكتوبة في الإعدادات أعلاه؛ أزمنة الكلمات والآيات تبقى كما هي، إلا الإعادات التي لم يرصدها النموذج ويتفق فيها مقياسان على كلمة الرجوع فتُضاف (تحتاج النموذج)، والنسخة القديمة تُحفظ في «قبل_إعادة_الحساب»</span> <button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button><span id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</span></div>
     <p id="eta" class="hint" aria-live="polite"></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
@@ -259,7 +268,8 @@ async function timeFile(file, surah, o, onStep, reopen) {
   const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file, null, reopen);
-  const doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
+  let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
+  doc = await autoRepeats(doc, file, Munajjam.silences(levels), audio, (t) => onStep(t, 1));
   if (o.review) await TazminReview.review({ doc, audio, model, client, surah, engineUrl: new URL("/public/engine.js?v=2", location.href).href, onStep, stop: () => cancelled });
   return doc;
 }
@@ -338,24 +348,80 @@ async function review(q) {
   const out = await outDir(false), fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text()), file = await q.h.getFile();
   openEditor(doc, file, async (d) => { const w = await fh.createWritable(); await w.write(JSON.stringify(d, null, 1)); await w.close(); });
 }
-/* alignRepeat: the times of words read again (a going back the reviewer marked), from the stretch t0-t1 seconds alone: the
-   timing head over that audio, and step 10 of the engine with those words as the reading (align.js, no going back inside).
-   seq [{ ayah_number, word_index }]; returns [start, end] in seconds for each, or null where a word got no frame. */
+/* alignRepeat: the times of words read again (a going back), from the stretch t0-t1 seconds alone: the timing head over that
+   audio, and step 10 of the engine with those words as the reading (align.js, no going back inside). seq [{ ayah_number,
+   word_index }]; returns [start, end] in seconds for each, or null where a word got no frame. With cands (a list of such
+   readings) the head is heard once and each is aligned on it: [{ times, score }], score the path's summed log probability,
+   all of one stretch, so the reading that fits the timing head best has the highest. */
 const planCache = new Map();
-async function alignRepeat(file, surah, basmala, seq, t0, t1) {
+async function alignStretch(file, surah, basmala, cands, t0, t1, audioIn) {
   await ready();
   const key = surah + ":" + basmala; if (!planCache.has(key)) planCache.set(key, plan(surah, basmala));
-  const pl = await planCache.get(key), P = [], pw = [];
-  seq.forEach((w, j) => pl.P.forEach((p, i) => { const x = pl.words[pl.pw[i]]; if (x.ayah === w.ayah_number && x.index === w.word_index) { P.push(p); pw.push(j); } }));
-  if (new Set(pw).size !== seq.length) throw new Error("لم أجد أصوات بعض الكلمات في مرجع النموذج");
-  const audio = await TazminAudio.openAudio(file), a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
+  const pl = await planCache.get(key);
+  const audio = audioIn || await TazminAudio.openAudio(file), a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
   const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
   for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-  const h = (await session.finish()).get("timing_log_probs"), { st } = Tazmin.states(P, pw);
-  const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: 0, last: true, width: WIDTH, back: 0 });
-  const sp = Tazmin.spoken(r.visits, st, pw), at = (f) => a / RATE + (f * FRAME_MS) / 1000;
-  const cl = (v) => Math.max(t0, Math.min(t1, v));   // the head can give a frame or two past the stretch's end
-  return seq.map((_, j) => { const w = sp.words.find((x) => x.word === j); return w ? [cl(at(w.start)), cl(at(w.end))] : null; });
+  const h = (await session.finish()).get("timing_log_probs"), head = { frames: h.frames, classes: h.classes, values: h.values };
+  const at = (f) => a / RATE + (f * FRAME_MS) / 1000, cl = (v) => Math.max(t0, Math.min(t1, v));   // the head can give a frame past the end
+  return cands.map((seq) => {
+    const P = [], pw = [];
+    seq.forEach((w, j) => pl.P.forEach((p, i) => { const x = pl.words[pl.pw[i]]; if (x.ayah === w.ayah_number && x.index === w.word_index) { P.push(p); pw.push(j); } }));
+    if (new Set(pw).size !== seq.length) return { times: seq.map(() => null), score: -Infinity };
+    const { st } = Tazmin.states(P, pw), r = Tazmin.take(head, P, st, { start: 0, last: true, width: WIDTH, back: 0 }), sp = Tazmin.spoken(r.visits, st, pw);
+    return { times: seq.map((_, j) => { const w = sp.words.find((x) => x.word === j); return w ? [cl(at(w.start)), cl(at(w.end))] : null; }), score: r.score };
+  });
+}
+async function alignRepeat(file, surah, basmala, seq, t0, t1) {
+  const [r] = await alignStretch(file, surah, basmala, [seq], t0, t1);
+  if (r.score === -Infinity && r.times.every((t) => !t)) throw new Error("لم أجد أصوات بعض الكلمات في مرجع النموذج");
+  return r.times;
+}
+/* findRepeat: the going back at a silence inside one word's time (a place to listen to, munajjam.js doubts). X the word
+   { ayah_number, word_index, start, end }, t0 where the sound comes back, qs where the silence began. The reading after the
+   silence is one of: from one of the 15 words before X (or X itself) up to X, with the word after X too, so the stretch ends
+   where a word truly ends; or, when the word after X is already read again (the model caught the going back late, at-Tawba
+   94 and 100), from one of them up to the word before that one. Each is aligned on that stretch (alignStretch), and two
+   measures each pick one: the reading the timing head fits best, and the reading whose words, as they were read the first
+   time, last as long as the stretch. agree is whether they picked the same (Ahmad's at-Tawba and al-Anfal: 6 of 6). With
+   restart { ayah_number, word_index } (the reviewer's choice) that reading alone. Returns { seq, times, next, agree, byScore,
+   byLength } or null when no reading can be made there. */
+async function findRepeat(doc, file, X, t0, qs, restart, audio) {
+  const flat = []; if (doc.basmala && doc.basmala.words) doc.basmala.words.forEach((w) => flat.push(Object.assign({ ayah_number: 0 }, w)));
+  doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
+  const xi = flat.findIndex((w) => w.ayah_number === X.ayah_number && w.word_index === X.word_index && Math.abs(w.start - X.start) < 0.05);
+  if (xi < 0) return null;
+  const x = flat[xi], nx = flat[xi + 1], before = flat.slice(0, xi).filter((w) => !w.is_repetition).slice(-15).concat([x]);
+  let e = before.length - 1, t1 = x.end, follow = null;
+  if (nx && nx.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
+  else if (nx) { follow = nx; t1 = nx.end; }
+  if (e < 0 || t1 - t0 < 0.1) return null;
+  let js = []; for (let j = 0; j <= e; j++) js.push(j);
+  if (restart) js = js.filter((j) => before[j].ayah_number === restart.ayah_number && before[j].word_index === restart.word_index);
+  if (!js.length) return null;
+  const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+  const seqs = js.map((j) => before.slice(j, e + 1).map(ref));
+  const res = await alignStretch(file, doc.surah_number, !!doc.basmala, seqs.map((q) => (follow ? q.concat([ref(follow)]) : q)), t0, t1, audio);
+  const stretch = x.end - t0;   // the word after keeps as long as it was: the same on both sides
+  const len = js.map((j) => before.slice(j, e + 1).reduce((a, w) => a + (w === x ? qs - x.start : w.end - w.start), 0));
+  const ok = (k) => res[k].times.every((t) => t && t[1] > t[0]);
+  let bS = -1, bL = -1; js.forEach((_, k) => { if (!ok(k)) return; if (bS < 0 || res[k].score > res[bS].score) bS = k; if (bL < 0 || Math.abs(len[k] - stretch) < Math.abs(len[bL] - stretch)) bL = k; });
+  if (bS < 0) return null;
+  const tm = res[bS].times, n = seqs[bS].length;
+  return { seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0] };
+}
+/* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); the
+   others stay places to listen to. */
+async function autoRepeats(doc, file, sil, audio, onStep) {
+  if (!sil) return doc;
+  const list = (doc.doubts || []).slice();
+  for (const [i, d] of list.entries()) {
+    if (onStep) onStep("إعادة محتملة " + AR(i + 1) + " من " + AR(list.length) + ": آية " + AR(d.ayah_number) + "…");
+    try {
+      const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
+      if (f && f.agree) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
+    } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
+  }
+  return doc;
 }
 async function openEditor(doc, file, save) {
   if (editor && editor.isDirty() && !confirm("في المراجعة المفتوحة تعديلات لم تُحفظ. أتركها؟")) return;
@@ -364,7 +430,7 @@ async function openEditor(doc, file, save) {
   if (doc.total_repetitions) warn.push("في هذه السورة " + AR(doc.total_repetitions) + " موضع رجوع: الجمل والكلمات المعادة عليها ↺.");
   if (doc.not_timed && doc.not_timed.length) warn.push(AR(doc.not_timed.length) + " كلمة لم تصل إليها المطابقة، أولها في الآية " + AR(doc.not_timed[0].ayah_number) + ".");
   const surah = doc.surah_number, bas = !!doc.basmala;
-  editor = TazminEditor.open($("#editor"), { doc, file, save, title: doc.surah_name || "", warn, align: (seq, t0, t1) => alignRepeat(file, surah, bas, seq, t0, t1) });
+  editor = TazminEditor.open($("#editor"), { doc, file, save, title: doc.surah_name || "", warn, align: (seq, t0, t1) => alignRepeat(file, surah, bas, seq, t0, t1), repeat: (d, X, t0, qs, restart) => findRepeat(d, file, X, t0, qs, restart) });
   $("#editor").scrollIntoView({ behavior: "smooth" });
 }
 
@@ -391,7 +457,9 @@ async function recutAll() {
       // the shortest pause is the one set now, so a surah timed with another (at-Tawba at 1 s, Ahmad) is redone with it;
       // with a new one, the stops change, and the words' edges at them are measured again
       const mp = opts().pauseMs / 1000, same = Math.abs((doc.min_pause || 0.3) - mp) < 1e-9;
-      const nd = Munajjam.regroup(same ? doc : Object.assign({}, doc, { min_pause: mp, word_edges: undefined }), sil);
+      let nd = Munajjam.regroup(same ? doc : Object.assign({}, doc, { min_pause: mp, word_edges: undefined }), sil);
+      // the places to listen to where the going back is clear are added as it (with the model)
+      if ((nd.doubts || []).length) { try { await ready(); nd = await autoRepeats(nd, await ah.getFile(), sil, audio, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t)); } catch (e) { console.warn("[tazmin] autoRepeats", e); } }
       keep = keep || await od.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
       let kept = false; try { await keep.getFileHandle(nm); kept = true; } catch (e) {}   // the first copy kept is the one before any of this
       let w; if (!kept) { w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close(); }

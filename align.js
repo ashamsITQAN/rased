@@ -29,7 +29,7 @@
 
   /* take(head, P, st, o): one take. head { frames, classes, values } is timing_log_probs; o.start the state the take starts
      in (0 for the first); o.last whether this is the last take; o.width the beam; o.back how many words back the path may go.
-     Returns { end (the state it ended in), visits: [[state, firstFrame, lastFrame + 1], ...] in time order }. A state can
+     Returns { end (the state it ended in), score, visits: [[state, firstFrame, lastFrame + 1], ...] in time order }. A state can
      have more than one visit when the reading went back over it. */
   function take(head, P, st, o) {
     const T = head.frames, C = head.classes, V = head.values, NS = st.length, W = Math.min(o.width || 2000, NS - o.start), K = o.back || 0;
@@ -78,7 +78,7 @@
       s -= b;
     }
     visits.reverse();
-    return { end, visits };
+    return { end, visits, score: dp[k] };   // score: the path's summed log probability (used to compare readings of one stretch)
   }
 
   /* spoken(visits, st, pw): the words as they were read, in time order. Each { word, start, end (frames), back } where back

@@ -277,9 +277,12 @@
      again, [{ ayah_number, word_index, word }] from the one gone back to up to x itself, and times their [start, end] in
      seconds as the timing head placed them (the page aligns them: align.js on that stretch alone). Each is added to its
      ayah as a word read again (is_repetition), and the sentences and cuts are made again: the going back begins one. */
-  function addRepeat(doc, x, seq, times, quietStart, sil) { return regroup(repeatWords(doc, x, seq, times, quietStart), sil); }
-  // the same, the sentences left as they are (the review screen splits the sentence itself, keeping the reviewer's own edits)
-  function repeatWords(doc, x, seq, times, quietStart) {
+  function addRepeat(doc, x, seq, times, quietStart, sil, opt) { return regroup(repeatWords(doc, x, seq, times, quietStart, opt), sil); }
+  /* the same, the sentences left as they are (the review screen splits the sentence itself, keeping the reviewer's own edits).
+     opt.next { ayah_number, word_index, start, to: [start, end] }: the word after, aligned with them, takes its new start
+     (the model may have begun it inside the going back); opt.by "auto" or "hand", kept in the file's repeats_added. */
+  function repeatWords(doc, x, seq, times, quietStart, opt) {
+    opt = opt || {};
     const out = JSON.parse(JSON.stringify(doc)), r = (v) => Math.round(v * 1000) / 1000;
     const ayah = (n) => (n === 0 ? out.basmala : out.ayahs.find((a) => a.ayah_number === n));
     const A = ayah(x.ayah_number), e = A && A.words.find((w) => w.word_index === x.word_index && Math.abs(w.start - x.start) < 0.05);
@@ -291,7 +294,16 @@
       B.words.push({ word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true });
       B.words.sort((p, q) => p.start - q.start);
     });
+    if (opt.next && opt.next.to) {
+      const N = ayah(opt.next.ayah_number), n = N && N.words.find((w) => w.word_index === opt.next.word_index && Math.abs(w.start - opt.next.start) < 0.05);
+      if (n) n.start = r(Math.min(n.end - 0.02, Math.max(opt.next.to[0], times[times.length - 1][1])));
+    }
+    // where the model had caught this going back late (its words read again begin right after these), that is one going
+    // back, begun here: its sentence no longer begins one (at-Tawba 94 and 100)
+    const lastEnd = times[times.length - 1][1];
+    (out.breath_groups || []).forEach((g) => { const f = g.words && g.words[0]; if (g.is_repetition && f && f.start >= lastEnd - 0.05 && f.start - lastEnd < 0.3) { g.is_repetition = false; g.joined_to_going_back = true; } });
     out.doubts = (out.doubts || []).filter((d) => !(d.ayah_number === x.ayah_number && d.word_index === x.word_index && Math.abs(d.start - x.start) < 0.05));
+    out.repeats_added = (out.repeats_added || []).concat([{ by: opt.by || "hand", at: r(times[0][0]), restart: { ayah_number: seq[0].ayah_number, word_index: seq[0].word_index, word: seq[0].word }, words: seq.length, inside: { ayah_number: x.ayah_number, word_index: x.word_index, word: e.word } }]);
     out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
     return out;
   }

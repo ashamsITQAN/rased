@@ -17,6 +17,7 @@
     host.innerHTML = "";
     const S = { gain: 1, doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
     S.orig = JSON.stringify(S.T); S.origDoc = o.doc;
+    host._editor = S;   // for the page's own checks (tests in the browser)
     const audio = el("audio", { preload: "auto" }); audio.src = URL.createObjectURL(o.file);
     // the bar
     const status = el("span", { class: "ed-dirty", role: "status" }, "");
@@ -35,12 +36,15 @@
     playBtn.onclick = () => toggle();
     const rowsBar = el("div", { class: "ed-rows", role: "radiogroup", "aria-label": "الصف النشط" });
     const rowBtns = ROWS.map(([k, name], i) => { const b = el("button", { role: "radio", title: "اختر الصف (" + AR(i + 1) + ")", onclick: () => setActive(k) }, name); rowsBar.append(b); return [k, b]; });
+    const dlg = el("dialog", { class: "ed-dlg", "aria-label": "مواضع المراجعة والسماع" });
+    const dlgBtn = el("button", { title: "مواضع المراجعة والسماع، والإعادات التي أضافها البرنامج" });
+    dlgBtn.onclick = () => { paintRv(); dlg.showModal(); };
     const tools = el("div", { class: "ed-tools" },
       btn("M  انقل أقرب علامة إلى المؤشر", "M", () => moveNearest()), btn("[  البداية عند المؤشر", "[", () => setEdge("start")), btn("]  النهاية عند المؤشر", "]", () => setEdge("end")),
       btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
       btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(true); S.T = JSON.parse(S.orig); S.doc = S.origDoc; S.sel = null; mark(); } }),
       btn("↺ أضف إعادة", "في الكلمة المختارة إعادة لم تُرصد: ضع المؤشر حيث بدأ القارئ يعيد، ثم اختر الكلمة التي رجع إليها", () => repeatAsk()),
-      btn("💾 احفظ", "Ctrl+S", () => save()));
+      btn("💾 احفظ", "Ctrl+S", () => save()), dlgBtn);
     const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
     const detail = el("div", { class: "ed-detail" });
     const rpBox = el("div", { class: "ed-rp", role: "region", "aria-label": "إضافة إعادة" }); rpBox.hidden = true;
@@ -55,36 +59,60 @@
     // what the review found (review.js): places to listen to, marked ⚑ on the words row
     const RV = S.doc.review, flag = new Map(); ((RV && RV.places) || []).forEach((p) => flag.set(p.ayah_number + ":" + p.word_index, p));
     const rvText = (p) => "⚑ " + p.says + (p.heard != null ? ": سُمع «" + p.heard + "» وفي الآية «" + p.ayah_has + "»" : "");
+    /* What the review found and the places to listen to, in a window of their own over the page (Ahmad, 10 Dec: they crowded
+       it), opened from the bar; a place pressed closes it and plays there. Built again at each opening: adding a going back
+       takes its place away. */
     const rv = el("div", { class: "ed-rv" });
-    if (RV && RV.engine) {
-      const why = {}; (RV.not_checked || []).forEach((x) => { (why[x.why] = why[x.why] || []).push(AR(x.ayah_number)); });
-      rv.append(el("h3", {}, "مواضع للمراجعة: " + AR(RV.places.length)),
-        el("p", { class: "hint" }, "ما سمعه النموذج مخالفًا لما في الآية، بمحرّك Quran Lab الموثَّق وأشدّ مستوياته (strict)، في " + AR(RV.ayahs_checked) + " آية و" + AR(RV.places_checked) + " موضعًا. استمع إليها بنفسك: قد يخطئ النموذج، ولا يغني عن شيخ متقن. ولا يكشف كلمة سقطت أو زيدت." +
-          Object.keys(why).map((k) => " لم تُراجَع (" + (TazminReview.WHY[k] || k) + "): " + why[k].join("، ") + ".").join("")));
-      RV.places.forEach((p) => rv.append(el("button", { class: "ed-ay", onclick: () => {
-        const i = items("words").findIndex((w) => w.ayah === p.ayah_number && w.index === p.word_index && !w.rep); if (i < 0) return;
-        S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem();
-      } }, el("span", { class: "n" }, "آية " + AR(p.ayah_number)), el("span", { class: "tx" }, p.word + " — " + rvText(p)), el("span", { class: "t" }, clock(p.start)))));
-    } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
-    // places to listen to (munajjam.js regroup): a silence inside one word's time, where a going back may not have been timed
-    const DQ = S.doc.doubts || [];
-    if (DQ.length) {
-      rv.append(el("h3", {}, "مواضع للسماع: " + AR(DQ.length)),
-        el("p", { class: "hint" }, "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت. التلاوة المتصلة لا يكون فيها هذا، فالأغلب أن القارئ وقف ثم رجع فأعاد كلمات لم تُكتب إعادتها، وأزمنة تلك الكلمة غير موثوقة. اضغط الموضع لتسمعه من قبل السكتة."));
+    const go = (f) => () => { dlg.close(); f(); };
+    function dlgCount() {
+      const n = ((RV && RV.places) || []).length, q = (S.doc.doubts || []).length, a = (S.doc.repeats_added || []).filter((x) => x.by === "auto").length;
+      dlgBtn.textContent = "⚑ المراجعة " + AR(n) + " · ⏸ للسماع " + AR(q) + " · ↺ آليًا " + AR(a);
+    }
+    function paintRv() {
+      rv.innerHTML = ""; dlgCount();
+      rv.append(el("div", { class: "ed-dlg-h" }, el("strong", {}, "مواضع المراجعة والسماع"), btn("✕ إغلاق", "Esc", () => dlg.close())));
+      const sec = (title, n) => { const d = el("section", { class: "ed-fold" }, el("h3", {}, title + ": " + AR(n))); rv.append(d); return d; };
       const wordOf = (d) => items("words").findIndex((w) => w.ayah === d.ayah_number && w.index === d.word_index && Math.abs(w.start - d.start) < 0.05);
+      // the places to listen to (munajjam.js regroup): a silence inside one word's time, where a going back was not timed
+      const DQ = S.doc.doubts || [];
+      const fd = sec("⏸ إعادات محتملة لم تُضف", DQ.length);
+      fd.append(el("p", { class: "hint" }, DQ.length ? "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت؛ الأغلب أن القارئ وقف ثم رجع ولم يرصد النموذج الرجوع، ولم يتفق المقياسان على كلمة الرجوع فلم تُضف. على الموجة بالأحمر وعليها ⏸. استمع، ثم «↺ أضف إعادة»." : "لا شيء."));
       DQ.forEach((d) => {
-        const listen = el("button", { class: "ed-ay", onclick: () => {
+        const listen = el("button", { class: "ed-ay", onclick: go(() => {
           const i = wordOf(d); if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
           seek(Math.max(0, d.quiet[0] - 2)); audio.play();
-        } }, el("span", { class: "n" }, "آية " + AR(d.ayah_number)), el("span", { class: "tx" }, "⏸ " + d.word + " — سكتة " + AR((d.quiet[1] - d.quiet[0]).toFixed(2)).replace(".", "٫") + " ث داخلها"), el("span", { class: "t" }, clock(d.quiet[0])));
+        }) }, el("span", { class: "n" }, "آية " + AR(d.ayah_number)), el("span", { class: "tx" }, "⏸ " + d.word + " — سكتة " + AR((d.quiet[1] - d.quiet[0]).toFixed(2)).replace(".", "٫") + " ث داخلها"), el("span", { class: "t" }, clock(d.quiet[0])));
         const add = el("button", { class: "ed-rp-add", title: "القارئ رجع بعد هذه السكتة: اختر الكلمة التي رجع إليها" }, "↺ أضف إعادة");
-        add.onclick = () => { const i = wordOf(d); if (i < 0) { add.textContent = "لم أجد الكلمة (عُدّلت؟)"; return; } S.sel = { k: "words", i }; setActive("words"); paintDetail(); repeatAsk(i, d.quiet[1], () => { add.textContent = "✓ أُضيفت"; add.disabled = true; }); };
-        rv.append(el("div", { class: "ed-dq" }, listen, add));
+        add.onclick = go(() => { const i = wordOf(d); if (i < 0) { status.textContent = "لم أجد الكلمة (عُدّلت؟)"; return; } S.sel = { k: "words", i }; setActive("words"); paintDetail(); repeatAsk(i, d.quiet[1]); });
+        fd.append(el("div", { class: "ed-dq" }, listen, add));
       });
+      // the goings back the tool added itself: to hear, and to move their ↺ mark on the wave if it is not in place
+      const AU = (S.doc.repeats_added || []).filter((x) => x.by === "auto");
+      if (AU.length) {
+        const fa = sec("↺ إعادات أضافها البرنامج", AU.length);
+        fa.append(el("p", { class: "hint" }, "اتفق فيها مقياسان على الكلمة التي رجع إليها القارئ: أيّ قراءة يوافقها النموذج أكثر، وأيّها تستغرق مدة المقطع نفسها. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));
+        AU.forEach((x) => fa.append(el("button", { class: "ed-ay", onclick: go(() => { const gi = items("groups").findIndex((g) => g.rep && Math.abs(g.start - x.at) < 0.3); if (gi >= 0) { S.sel = { k: "groups", i: gi }; setActive("groups"); paintDetail(); } seek(Math.max(0, x.at - 2)); audio.play(); }) },
+          el("span", { class: "n" }, "↺ آية " + AR(x.restart.ayah_number)), el("span", { class: "tx" }, "رجع إلى «" + x.restart.word + "» (" + AR(x.words) + (x.words > 2 && x.words <= 10 ? " كلمات" : " كلمة") + ")"), el("span", { class: "t" }, clock(x.at)))));
+      }
+      if (RV && RV.engine) {
+        const why = {}; (RV.not_checked || []).forEach((x) => { (why[x.why] = why[x.why] || []).push(AR(x.ayah_number)); });
+        const fr = sec("⚑ مواضع للمراجعة", RV.places.length);
+        fr.append(
+          el("p", { class: "hint" }, "ما سمعه النموذج مخالفًا لما في الآية، بمحرّك Quran Lab الموثَّق وأشدّ مستوياته (strict)، في " + AR(RV.ayahs_checked) + " آية و" + AR(RV.places_checked) + " موضعًا. استمع إليها بنفسك: قد يخطئ النموذج، ولا يغني عن شيخ متقن. ولا يكشف كلمة سقطت أو زيدت." +
+            Object.keys(why).map((k) => " لم تُراجَع (" + (TazminReview.WHY[k] || k) + "): " + why[k].join("، ") + ".").join("")));
+        RV.places.forEach((p) => fr.append(el("button", { class: "ed-ay", onclick: go(() => {
+          const i = items("words").findIndex((w) => w.ayah === p.ayah_number && w.index === p.word_index && !w.rep); if (i < 0) return;
+          S.sel = { k: "words", i }; setActive("words"); paintDetail(); playItem();
+        }) }, el("span", { class: "n" }, "آية " + AR(p.ayah_number)), el("span", { class: "tx" }, p.word + " — " + rvText(p)), el("span", { class: "t" }, clock(p.start)))));
+      } else if (RV && RV.why) rv.append(el("p", { class: "hint" }, "لم تُراجَع التلاوة: " + (RV.why === "no_calibration" ? "النموذج المحمّل بلا معايرة." : "النموذج بلا مرجع للآيات.")));
     }
+    dlg.append(rv); dlgCount();
     // beside the list, the whole text of the ayah playing (or chosen), its word now marked: where the ayah begins and ends, to the eye
     const textBox = el("div", { class: "ed-text", "aria-live": "off" });
-    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, detail, rpBox, rv, el("div", { class: "ed-lower" }, el("div", {}, listBar, list), textBox), audio);
+    // a scrollbar under the wave when it is zoomed in (Ahmad, 10 Dec): drag its thumb, or press the track to go there
+    const thumb = el("div", { class: "ed-thumb", role: "scrollbar", "aria-orientation": "horizontal", "aria-label": "موضع العرض في السورة", tabindex: "-1" });
+    const track = el("div", { class: "ed-track" }, thumb);
+    host.append(bar, el("div", { class: "ed-mid" }, rowsBar, tools), canvas, track, detail, rpBox, listBar, el("div", { class: "ed-lower" }, list, textBox), dlg, audio);
     const ctx = canvas.getContext("2d");
 
     // peaks for the waveform
@@ -110,10 +138,27 @@
 
     function resize() { const d = devicePixelRatio || 1; canvas.width = Math.round(W() * d); canvas.height = Math.round(H() * d); canvas.style.height = H() + "px"; ctx.setTransform(d, 0, 0, d, 0, 0); draw(); }
     function clampView() { const span = W() / S.pps; S.t0 = Math.max(0, Math.min(S.t0, Math.max(0, S.dur - span))); }
+    function paintScroll() {   // the thumb is the part of the surah on screen; hidden when the whole of it is
+      const span = W() / S.pps, D = Math.max(S.dur, 0.001), whole = span >= D - 1e-3;
+      track.classList.toggle("off", whole); if (whole) return;
+      const tw = track.clientWidth, w = Math.max(24, (span / D) * tw);
+      thumb.style.width = w + "px"; thumb.style.left = (S.t0 / Math.max(1e-6, D - span)) * (tw - w) + "px";
+      thumb.setAttribute("aria-valuenow", Math.round(S.t0)); thumb.setAttribute("aria-valuemax", Math.round(D));
+    }
+    track.addEventListener("pointerdown", (e) => {
+      const r = track.getBoundingClientRect(), span = W() / S.pps, tw = r.width, w = thumb.offsetWidth, D = S.dur;
+      const toT0 = (left) => (Math.max(0, Math.min(tw - w, left)) / Math.max(1, tw - w)) * Math.max(0, D - span);
+      let grab = e.clientX - r.left - thumb.offsetLeft;
+      if (e.target !== thumb) { grab = w / 2; S.t0 = toT0(e.clientX - r.left - grab); draw(); }   // the track: the thumb comes under the pointer
+      track.setPointerCapture(e.pointerId); S.scrolling = true; e.preventDefault();
+      const mv = (ev) => { S.t0 = toT0(ev.clientX - r.left - grab); draw(); };
+      const up = () => { S.scrolling = false; track.removeEventListener("pointermove", mv); track.removeEventListener("pointerup", up); track.removeEventListener("pointercancel", up); };
+      track.addEventListener("pointermove", mv); track.addEventListener("pointerup", up); track.addEventListener("pointercancel", up);
+    });
     function draw() {
       const w = W(); if (!w) return;
       const ink = css("--ink") || "#222", mute = css("--mute") || "#777", line = css("--line") || "#ccc", g = css("--g") || "#0d6858", gold = css("--gold") || "#a17a22", card = css("--card") || "#fff", soft = css("--soft") || "#eef";
-      clampView(); ctx.clearRect(0, 0, w, H()); ctx.fillStyle = card; ctx.fillRect(0, 0, w, H());
+      clampView(); paintScroll(); ctx.clearRect(0, 0, w, H()); ctx.fillStyle = card; ctx.fillRect(0, 0, w, H());
       // the whole file, and the window shown
       ctx.fillStyle = soft; ctx.fillRect(0, 0, w, OVER - 4);
       if (S.peaks) { const P = S.peaks, n = P.max.length, per = n / w; ctx.fillStyle = mute; for (let x = 0; x < w; x++) { let m = 0; const xx = x; for (let k = Math.floor(xx * per); k < Math.min(n, Math.floor((xx + 1) * per)); k += Math.max(1, Math.floor(per / 64))) m = Math.max(m, P.max[k], -P.min[k]); const h = Math.max(1, m * (OVER - 8)); ctx.fillRect(x, (OVER - 4 - h) / 2, 1, h); } }
@@ -139,6 +184,20 @@
       ctx.strokeStyle = gold; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
       items(S.active).forEach((it) => [it.start, it.end].forEach((t) => { const x = t2x(t); if (x >= 0 && x <= w) { ctx.beginPath(); ctx.moveTo(x + 0.5, y0); ctx.lineTo(x + 0.5, y0 + WAVE); ctx.stroke(); } }));
       ctx.setLineDash([]);
+      // the places to listen to (Ahmad, 10 Dec): the silence inside one word's time, red over the wave, framed and marked ⏸
+      const red = "#c62828";
+      (S.doc.doubts || []).forEach((d) => {
+        const x1 = t2x(d.quiet[0]), x2 = Math.max(x1 + 3, t2x(d.quiet[1])); if (x2 < 0 || x1 > w) return;
+        ctx.fillStyle = "rgba(198,40,40,.25)"; ctx.fillRect(x1, y0, x2 - x1, WAVE); ctx.strokeStyle = red; ctx.lineWidth = 2; ctx.strokeRect(x1 + 1, y0 + 1, x2 - x1 - 2, WAVE - 2);
+        ctx.fillStyle = red; ctx.font = "bold 13px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.direction = "rtl"; ctx.fillText("⏸ للسماع", (x1 + x2) / 2, y0 + 4);
+      });
+      // the ↺ mark at the start of each going back: a line over the wave and a tab at its foot, dragged to move it
+      repMarks().forEach(([g, i]) => {
+        const t = S.drag && S.drag.zone === "rep" && S.drag.gi === i && S.drag.moved ? S.drag.repT : g.start, x = t2x(t); if (x < -20 || x > w + 20) return;
+        ctx.fillStyle = ink; ctx.fillRect(x - 1, y0, 3, WAVE);
+        ctx.fillStyle = gold; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 15, y0 + WAVE - 24, 30, 22, 5) : ctx.rect(x - 15, y0 + WAVE - 24, 30, 22); ctx.fill();
+        ctx.fillStyle = card; ctx.font = "bold 16px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("↺", x, y0 + WAVE - 13);
+      });
       // the three rows
       const now = audio.currentTime;
       ROWS.forEach(([k, name], r) => {
@@ -178,7 +237,10 @@
     function hit(x, y) {
       if (y < OVER) return { zone: "over" };
       const r = Math.floor((y - rowY(0)) / ROW);
-      if (y < rowY(0) || r > 2) return { zone: "wave" };
+      if (y < rowY(0) || r > 2) {
+        if (y >= OVER + AXIS) { let gi = -1, bd = 16; repMarks().forEach(([g, i]) => { const d = Math.abs(t2x(g.start) - x); if (d <= bd) { bd = d; gi = i; } }); if (gi >= 0) return { zone: "rep", gi }; }
+        return { zone: "wave" };
+      }
       const k = ROWS[r][0], list = items(k); let best = null;
       list.forEach((it, i) => ["start", "end"].forEach((e) => { const d = Math.abs(t2x(it[e]) - x); if (d <= HIT && (!best || d < best.d)) best = { d, i, e }; }));
       const t = x2t(x), inside = list.findIndex((it) => t >= it.start && t < it.end);
@@ -215,11 +277,13 @@
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       if (S.drag) {
         if (S.drag.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); return; }
+        if (S.drag.zone === "rep") { if (Math.abs(x - S.drag.x) > 2) S.drag.moved = true; S.drag.repT = x2t(x); draw(); return; }
         if (S.drag.edge) { if (!S.drag.moved) push(); S.drag.moved = true; edgeMove(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x)); mark(false); draw(); }
         else if (Math.abs(x - S.drag.x) > 3) { S.drag.moved = true; S.t0 = S.drag.t0 - (x - S.drag.x) / S.pps; draw(); }
         return;
       }
-      const h = hit(x, y); canvas.style.cursor = h.zone === "row" && h.edge ? "col-resize" : h.zone === "row" ? "pointer" : h.zone === "over" ? "pointer" : "text";
+      if (y >= OVER) S.point = { t: x2t(x), when: performance.now() };
+      const h = hit(x, y); canvas.style.cursor = h.zone === "rep" ? "ew-resize" : h.zone === "row" && h.edge ? "col-resize" : h.zone === "row" ? "pointer" : h.zone === "over" ? "pointer" : "text";
     });
     canvas.addEventListener("mousedown", (ev) => {
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, h = hit(x, y);
@@ -230,6 +294,7 @@
     window.addEventListener("mouseup", (ev) => {
       const d = S.drag; S.drag = null; if (!d) return;
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
+      if (d.zone === "rep") { if (d.moved) repeatMove(d.gi, d.repT); else { S.sel = { k: "groups", i: d.gi }; setActive("groups"); paintDetail(); seek(Math.max(0, items("groups")[d.gi].start - 1)); } return; }
       if (d.moved) { if (d.edge) { S.sel = { k: d.k, i: d.edge.i }; setActive(d.k); paintDetail(); } return; }
       if (d.zone === "wave") seek(x2t(x));
       else if (d.zone === "row") { setActive(d.k); if (d.inside >= 0) { S.sel = { k: d.k, i: d.inside }; paintDetail(); playItem(); } else seek(x2t(x)); }
@@ -237,12 +302,16 @@
     canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault(); const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
       const onWave = ev.clientY - r.top < rowY(0);   // over the overview, the axis and the wave the wheel zooms; over the rows it scrolls
-      if (!ev.shiftKey && (ev.ctrlKey || (onWave && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)))) zoom(ev.deltaY < 0 ? 1.25 : 0.8, x2t(x)); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
+      if (!ev.shiftKey && (ev.ctrlKey || (onWave && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)))) zoom(ev.deltaY < 0 ? 1.25 : 0.8, audio.paused ? x2t(x) : audio.currentTime); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
     }, { passive: false });
 
     function fitAll() { S.pps = W() / Math.max(1, S.dur); S.t0 = 0; draw(); }
-    function zoom(f, at) { const c = at == null ? audio.currentTime : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - x / S.pps; draw(); }
-    function seek(t) { audio.currentTime = Math.max(0, Math.min(S.dur, t)); S.stopAt = null; show(audio.currentTime); draw(); }
+    /* Zoom keeps where the reviewer is (Ahmad, 10 Dec): stopped, the wheel the time under the pointer, the buttons and keys
+       the last place pointed at on the wave, or the playhead when it was placed after that; playing, the playhead, which
+       the view follows. */
+    function anchor() { if (!audio.paused) return audio.currentTime; const p = S.point, v = W() / S.pps; if (p && p.when > (S.seekWhen || 0) && p.t >= S.t0 && p.t <= S.t0 + v) return p.t; const t = audio.currentTime; return t >= S.t0 && t <= S.t0 + v ? t : S.t0 + v / 2; }
+    function zoom(f, at) { const c = at == null ? anchor() : at, x = t2x(c); S.pps = Math.max(W() / Math.max(1, S.dur), Math.min(2000, S.pps * f)); S.t0 = c - x / S.pps; draw(); }
+    function seek(t) { S.seekWhen = performance.now(); audio.currentTime = Math.max(0, Math.min(S.dur, t)); S.stopAt = null; show(audio.currentTime); draw(); }
     function show(t) { const span = W() / S.pps; if (t < S.t0 || t > S.t0 + span) S.t0 = t - span * 0.2; }
     function toggle() { if (audio.paused) { S.stopAt = null; audio.play(); } else audio.pause(); }
     function playItem() { const it = S.sel && items(S.sel.k)[S.sel.i]; if (!it) return; audio.currentTime = it.start; S.stopAt = it.end; S.segStart = it.start; show(it.start); audio.play(); draw(); }
@@ -279,46 +348,73 @@
     function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x.T); if (x.doc) S.doc = x.doc; S.sel = null; mark(); paintDetail(); }
 
     /* A going back the model did not follow (Ahmad, at-Tawba 4): the reviewer says where the reading began again (the
-       playhead, or the end of the silence of a place to listen to) and to which word it went back; the page times the words
-       read again from that stretch of sound (o.align, the timing head), and they are added as words read again (↺): the word
+       playhead, or the end of the silence of a place to listen to) and to which word it went back, or lets the tool choose
+       (o.repeat, findRepeat in index.html: the timing head on that stretch); the words read again are added (↺), the word
        whose time held them ends where its silence begins, and a sentence begins with the going back. Undo takes it away. */
-    function repeatAsk(xi, t0, done) {
+    function quietBefore(a, t0) { const q = S.sil && S.sil.longest(a, t0 + 0.05); return q && q[1] >= t0 - 0.15 ? q[0] : t0; }
+    function repeatAsk(xi, t0) {
       const W_ = items("words"), close = () => btn("إلغاء", "", () => { rpBox.hidden = true; });
       if (xi == null) xi = S.sel && S.sel.k === "words" ? S.sel.i : W_.findIndex((w) => audio.currentTime >= w.start && audio.currentTime < w.end);
       const X = W_[xi]; rpBox.innerHTML = ""; rpBox.hidden = false;
       if (!X) { rpBox.append(el("p", {}, "اختر في صف الكلمات الكلمة التي فيها الإعادة، أو ضع المؤشر داخلها، ثم اضغط «↺ أضف إعادة»."), close()); return; }
-      if (t0 == null) { const d = DQ.find((q) => q.ayah_number === X.ayah && q.word_index === X.index && Math.abs(q.start - X.start) < 0.05); t0 = d ? d.quiet[1] : audio.currentTime; }
+      if (t0 == null) { const d = (S.doc.doubts || []).find((q) => q.ayah_number === X.ayah && q.word_index === X.index && Math.abs(q.start - X.start) < 0.05); t0 = d ? d.quiet[1] : audio.currentTime; }
       if (!(t0 > X.start + 0.1 && t0 < X.end - 0.1)) { rpBox.append(el("p", {}, "ضع المؤشر داخل «" + X.label + "» حيث بدأ القارئ يعيد (بعد السكتة)، ثم اضغط «↺ أضف إعادة»."), close()); return; }
-      if (!o.align) { rpBox.append(el("p", {}, "حساب الإعادة يحتاج النموذج، وهو غير متاح هنا."), close()); return; }
+      if (!o.repeat) { rpBox.append(el("p", {}, "حساب الإعادة يحتاج النموذج، وهو غير متاح هنا."), close()); return; }
       // the words read before it, in order: the reading may have gone back to any of the last 15, or to this word itself
       const before = W_.filter((w) => !w.rep && w.start < X.start).slice(-15).concat([X]);
       const row = el("div", { class: "ed-rp-words" });
-      before.forEach((w, j) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة إلى «" + X.label + "»", () => repeatDo(X, before.slice(j), t0, done))));
+      row.append(el("button", { class: "main", title: "يختار البرنامج كلمة الرجوع من الصوت", onclick: () => repeatDo(X, null, t0) }, "✦ اختر آليًا"));
+      before.forEach((w) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة", () => repeatDo(X, w, t0))));
       rpBox.append(el("p", {}, el("strong", {}, "↺ إعادة: "), "بدأ القارئ يعيد عند " + clock(t0) + " داخل «" + X.label + "» (آية " + AR(X.ayah) + "). إلى أي كلمة رجع؟"), row,
-        el("p", { class: "hint" }, "تُحسب أزمنة الكلمات المعادة من الصوت بالنموذج، وتبدأ عندها جملة جديدة عليها ↺. «↶ تراجع» يزيلها."), close());
+        el("p", { class: "hint" }, "تُحسب أزمنة الكلمات المعادة من الصوت بالنموذج، وتبدأ عندها جملة جديدة عليها ↺، وعلى الموجة علامة ↺ تسحبها إن لم تكن في مكانها. «↶ تراجع» يزيلها."), close());
       rpBox.scrollIntoView({ block: "nearest" });
     }
-    async function repeatDo(X, seqItems, t0, done) {
+    async function repeatDo(X, restart, t0) {
       rpBox.innerHTML = ""; const msg = el("p", { role: "status" }, "جارٍ حساب أزمنة الإعادة من الصوت…"); rpBox.append(msg);
       try {
-        const seq = seqItems.map((w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.label }));
-        const times = await o.align(seq, t0, X.end);
-        if (times.some((t) => !t)) throw new Error("لم يجد النموذج كل الكلمات في هذا المقطع");
-        // the first reading ends where its silence begins (the quiet just before the playhead), else at the playhead
-        const q = S.sil && S.sil.longest(X.start, t0 + 0.05), qs = q && q[1] >= t0 - 0.15 ? q[0] : t0;
-        relabel(); push(true);
-        S.doc = Munajjam.repeatWords(Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), { ayah_number: X.ayah, word_index: X.index, start: X.start }, seq, times, qs);
-        X.end = Math.max(X.start + MIN, qs);
-        seq.forEach((w, j) => items("words").push({ start: times[j][0], end: times[j][1], label: w.word, ayah: w.ayah_number, index: w.word_index, rep: true }));
-        items("words").sort((a, b) => a.start - b.start);
-        // the sentence that held the word ends with its first reading, and a sentence of the going back begins after it
+        relabel();
+        const base = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), x = { ayah_number: X.ayah, word_index: X.index, start: X.start, end: X.end }, qs = quietBefore(X.start, t0);
+        const f = await o.repeat(base, x, t0, qs, restart ? { ayah_number: restart.ayah, word_index: restart.index } : null);
+        if (!f) throw new Error("لم يجد النموذج هذه الكلمات في هذا المقطع" + (restart ? " (ربما الكلمة التي بعدها مُعادة: اختر كلمة أقدم أو «اختر آليًا»)" : ""));
+        push(true);
+        S.doc = Munajjam.repeatWords(base, x, f.seq, f.times, qs, { next: f.next, by: "hand" });
+        const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc); S.T.groups = G0;   // the sentences as the reviewer has them, split below
+        const XW = items("words").find((w) => w.ayah === X.ayah && w.index === X.index && !w.rep && Math.abs(w.start - X.start) < 0.05);
         const G = items("groups"), gi = G.findIndex((g) => X.start >= g.start - 1e-6 && X.start < g.end);
         let ni = -1;
-        if (gi >= 0) { const g = G[gi], b = Object.assign({}, g, { start: times[0][0], rep: true, at: { ayah_number: seq[0].ayah_number, word_index: seq[0].word_index, word: seq[0].word } }); g.end = X.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
+        if (gi >= 0 && XW) { const g = G[gi], b = Object.assign({}, g, { start: f.times[0][0], rep: true, at: f.seq[0] }); g.end = XW.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
+        // a going back the model caught late, right after these words: one going back with them (at-Tawba 94)
+        const lastEnd = f.times[f.times.length - 1][1], nb = ni >= 0 && G[ni + 1];
+        if (nb && nb.rep && nb.start >= lastEnd - 0.05 && nb.start - lastEnd < 0.3) { G[ni].end = nb.end; G.splice(ni + 1, 1); }
         relabel(); S.sel = ni >= 0 ? { k: "groups", i: ni } : null; if (ni >= 0) setActive("groups");
-        mark(); paintDetail(); rpBox.hidden = true; const n = seq.length; status.textContent = "● أُضيفت إعادة " + (n === 1 ? "كلمة واحدة" : n === 2 ? "كلمتين" : AR(n) + (n <= 10 ? " كلمات" : " كلمة")) + "، لم تُحفظ بعد"; seek(Math.max(0, qs - 1));
-        if (done) done();
+        const n = f.seq.length;
+        mark(); paintDetail(); dlgCount(); rpBox.hidden = true; status.textContent = "● أُضيفت إعادة من «" + f.seq[0].word + "»: " + (n === 1 ? "كلمة واحدة" : n === 2 ? "كلمتان" : AR(n) + (n <= 10 ? " كلمات" : " كلمة")) + "، لم تُحفظ بعد"; seek(Math.max(0, qs - 1));
       } catch (e) { msg.textContent = "✗ لم تُحسب الإعادة: " + (e.message || e); rpBox.append(btn("إغلاق", "", () => { rpBox.hidden = true; })); }
+    }
+    /* The ↺ mark of a going back, dragged on the wave to where the reading truly began again (Ahmad, 10 Dec): the words read
+       again at its start (the sentence's first ones marked ↺) are timed again from the sound between the new place and the
+       end of the last of them, with the same words (o.align); the word before ends where its silence begins. */
+    function repMarks() { return items("groups").map((g, i) => [g, i]).filter(([g]) => g.rep); }
+    async function repeatMove(gi, t) {
+      const G = items("groups"), g = G[gi], W_ = items("words");
+      let fi = W_.findIndex((w) => w.rep && w.start >= g.start - 0.06 && w.start < g.end);
+      if (fi < 0 || !o.align) { draw(); return; }
+      const run = []; for (let k = fi; k < W_.length && W_[k].rep && W_[k].start < g.end; k++) run.push(W_[k]);
+      const prev = W_[fi - 1], end = run[run.length - 1].end;
+      t = Math.max(prev ? prev.start + 0.1 : 0, Math.min(end - 0.1 * run.length, t));
+      status.textContent = "جارٍ حساب أزمنة الإعادة من موضعها الجديد…";
+      try {
+        const times = await o.align(run.map((w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.label })), t, end);
+        if (times.some((x) => !x || x[1] <= x[0])) throw new Error("لم يجد النموذج كل الكلمات المعادة بعد هذا الموضع");
+        push(true);
+        run.forEach((w, j) => { w.start = times[j][0]; w.end = j === run.length - 1 ? end : times[j][1]; });
+        if (prev) prev.end = Math.max(prev.start + MIN, quietBefore(prev.start, t));
+        g.start = run[0].start;
+        const pg = G[gi - 1];   // the sentence before ends with the word before (which the move may have made longer or shorter)
+        if (pg && prev && prev.start >= pg.start - 1e-6 && prev.start < pg.end + 0.06) pg.end = Math.min(prev.end, g.start);
+        if (pg && pg.end > g.start) pg.end = g.start;
+        relabel(); mark(); paintDetail(); status.textContent = "● نُقلت بداية الإعادة إلى " + clock(g.start) + "، لم تُحفظ بعد";
+      } catch (e) { status.textContent = "✗ لم تُنقل الإعادة: " + (e.message || e); draw(); }
     }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
@@ -396,7 +492,8 @@
       if (!audio.paused) {
         const t = audio.currentTime;
         if (S.stopAt != null && t >= S.stopAt) { if (S.loop && S.segStart != null) audio.currentTime = S.segStart; else { audio.pause(); S.stopAt = null; } }
-        if (S.follow && !S.drag) { const span = W() / S.pps; if (t > S.t0 + span * 0.85 || t < S.t0) S.t0 = t - span * 0.15; }
+        // while it plays the playhead stays on the wave (Ahmad, 10 Dec), except while the reviewer drags the view
+        if (S.follow && !S.drag && !S.scrolling) { const span = W() / S.pps; if (t > S.t0 + span * 0.85 || t < S.t0) S.t0 = t - span * 0.15; }
         draw();
       }
       follow_();
