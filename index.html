@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>راصد — تزمين التلاوات</title>
 <script src="quranlab-key.js"></script>
-<script src="align.js?v=7"></script>
+<script src="align.js?v=8"></script>
 <script src="audio.js?v=7"></script>
-<script src="munajjam.js?v=7"></script>
-<script src="editor.js?v=7"></script>
+<script src="munajjam.js?v=8"></script>
+<script src="editor.js?v=8"></script>
 <script src="review.js?v=7"></script>
 <script src="mp3header.js?v=7"></script>
 <style>
@@ -262,6 +262,20 @@ async function sample() {
 async function plan(surah, basmala) {   // the expected units of the surah, ayah by ayah, as the model's reference gives them
   const ref = model.reference; if (!ref) throw Object.assign(new Error("هذه النسخة من النموذج بلا مرجع للآيات."), { code: "no_reference" });
   const P = [], pw = [], words = [], list = [];
+  /* The isti'adha (Ahmad, 10 Dec 2026: Badr al-Turki's recordings begin with it; with no place for it, it was timed as the
+     basmala and the basmala as the first ayah, in 104 of 114 surahs). The reference has ayat only, so its units are taken from
+     the ayat that hold its words as it is said: «أَعُوذُ» from al-Falaq 1 (after «قُلْ», before «بِرَبِّ»), and «بِاللَّهِ مِنَ
+     الشَّيْطَانِ الرَّجِيمِ» from an-Nahl 98, the ayah's last four words, read to its stop. Nothing is typed by hand. Words of
+     ayah -1; the alignment may begin after them (entries in timeFile), so a recording without it is timed as before. */
+  for (const [s, a, from, n] of [[113, 1, 1, 1], [16, 98, -4, 4]]) {
+    const u = await ref.units(s, a), printed = WORDS.get(s + ":" + a) || [];
+    if (u.wordCount !== printed.length) throw new Error("مرجع النموذج لا يطابق كلمات " + s + ":" + a);
+    const k0 = from < 0 ? u.wordCount + from : from;
+    for (let w = k0; w < k0 + n; w++) {
+      const id = words.length; words.push({ id, ayah: -1, index: id + 1, text: printed[w] });
+      u.units.forEach((x, k) => { if (x !== BAR && u.words[k] === w) { P.push(x); pw.push(id); } });
+    }
+  }
   if (basmala && surah !== 1 && surah !== 9) list.push([0, 1, 1]);
   for (let a = 1; a <= META.surahs[surah].ayahs; a++) list.push([a, surah, a]);
   for (const [ayah, s, a] of list) {
@@ -282,7 +296,8 @@ async function plan(surah, basmala) {   // the expected units of the surah, ayah
 const STAGES = [
   // 2: a going back only at a stop, and never into the basmala or the opening letters (10 Dec, 05eb9cd); the files timed
   // before it (Badr's mushaf, timed while the tool changed, Ahmad: «أعد العمل على المصحف كله») are timed again
-  { key: "words", v: 2, name: "أزمنة الكلمات" },
+  // 3: the isti'adha before the basmala, when the recording has it (10 Dec, Badr al-Turki: 104 of 114 surahs began early)
+  { key: "words", v: 3, name: "أزمنة الكلمات" },
   // 2: a dip under 30 ms in the gap between two words no longer hides the silence beside it (an-Nisa 168-169), and the
   // words' edges at the stops are measured again (EDGES 3), so a stop found so ends its word where the sound ends
   { key: "sentences", v: 2, name: "الجمل والقص" },
@@ -330,6 +345,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   await ready();
   const audio = await TazminAudio.openAudio(file, reopen), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
   // never gone back to: the basmala and the opening letters (a blank before such a word)
+  const entry = Tazmin.states(P, pw).unitState[pw.findIndex((x) => words[x].ayah >= 0)] - 1;   // the blank after the isti'adha
   const fixed = new Uint8Array(st.length); for (let s = 0; s + 1 < st.length; s++) if (st[s] < 0 && st[s + 1] >= 0) { const x = words[pw[st[s + 1]]]; if (Munajjam.fixedWord(surah, x.ayah, x.index)) fixed[s] = 1; }
   // a going back begins only where the reader stopped (Ahmad, 10 Dec: «التكرار عادة يكون بين جملتين وبينهما سكت»): inside a
   // quiet as long as the places to listen to ask (the shortest pause, at most 0.3 s), or within 0.1 s after it
@@ -362,7 +378,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
       if (sil) sil.quiet(t0, t0 + seg.length / RATE, dq).forEach(([a, b]) => { for (let f = Math.max(0, Math.floor((a - t0) * 50)); f < Math.min(h.frames, Math.ceil((b + 0.1 - t0) * 50)); f++) backAt[f] = 1; });
       else backAt = null;
     }
-    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt });
+    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt, entries: state === 0 ? [entry] : null });
     const off = begin / HOP; r.visits.forEach(([s, a, b]) => visits.push([s, off + a, off + b]));
     // the ayat this take recited, as this page aligned them (the SDK then does not search for them itself)
     const ay = r.visits.filter((v) => st[v[0]] >= 0).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
@@ -371,7 +387,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   }
   const sp = Tazmin.spoken(visits, st, pw), ms = (f) => f * FRAME_MS;
   const spoken = sp.words.map((w) => Object.assign({}, words[w.word], { start: ms(w.start), end: ms(w.end), back: w.back }));
-  const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => !got.has(w.id));
+  const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => w.ayah >= 0 && !got.has(w.id));   // the isti'adha may not be there at all
   onStep("بصمة الملف (SHA-256)…", 1);
   const sha = await TazminAudio.sha256(file, null, reopen);
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });

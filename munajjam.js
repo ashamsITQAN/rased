@@ -114,7 +114,7 @@
   /* cuts(doc): the cut times of the basmala, the ayat (in time order) and the sentences, from their sound times. */
   function cuts(doc, sil) {
     const mode = doc.recording === "reverb" ? "reverb" : "dry", lead = doc.cut_lead == null ? 0.2 : doc.cut_lead, dur = doc.audio_duration;
-    const ok = (x) => x && x.start != null && x.end != null, bas = ok(doc.basmala) ? [doc.basmala] : [];
+    const ok = (x) => x && x.start != null && x.end != null, bas = (ok(doc.istiadha) ? [doc.istiadha] : []).concat(ok(doc.basmala) ? [doc.basmala] : []);
     cutSeq(bas.concat(doc.ayahs.filter(ok)).sort((a, b) => a.start - b.start), dur, mode, lead, sil);
     const gs = (doc.breath_groups || []).filter((g) => g.start_time != null).map((g) => ({ g, start: g.start_time, end: g.end_time }));
     cutSeq(bas.map((b) => ({ start: b.start, end: b.end })).concat(gs), dur, mode, lead, sil);
@@ -128,7 +128,7 @@
   function build(o) {
     const seen = new Set(), sp = o.spoken.map((w) => { const r = Object.assign({}, w, { rep: seen.has(w.id) }); seen.add(w.id); return r; });
     const wordOf = (w) => ({ word: w.text, start: s3(w.start), end: s3(w.end), ayah_number: w.ayah, confidence: null, word_index: w.index, is_repetition: w.rep });
-    const real = sp.filter((w) => w.ayah > 0), bas = sp.filter((w) => w.ayah === 0);
+    const real = sp.filter((w) => w.ayah > 0), bas = sp.filter((w) => w.ayah === 0), ist = sp.filter((w) => w.ayah < 0);
     const byAyah = new Map();
     real.forEach((w) => { if (!byAyah.has(w.ayah)) byAyah.set(w.ayah, []); byAyah.get(w.ayah).push(w); });
     const ayahs = [...byAyah.keys()].sort((a, b) => a - b).map((n) => {
@@ -154,6 +154,8 @@
         text: ws.map((w) => w.text).join(" "), similarity: null, words: ws.map(wordOf), ayah_numbers: [...new Set(ws.map((w) => w.ayah))],
         is_repetition: !!ws[0].back, starts_at: ref(ws[0]), repeated_words: ws.filter((w) => w.rep).map(ref) })),
       surah_name: o.surahName, reciter: o.reciter,
+      // the isti'adha before the basmala, when the recording has it (ayah_number -1 on its words); null when it has none
+      istiadha: ist.length ? { start: s3(ist[0].start), end: s3(ist[ist.length - 1].end), words: ist.map(wordOf) } : null,
       basmala: bas.length ? { start: s3(bas[0].start), end: s3(bas[bas.length - 1].end), words: bas.map(wordOf) } : null,
       total_repetitions: groups.filter((ws) => ws[0].back).length,
       not_timed: (o.notTimed || []).map(ref),
@@ -168,8 +170,10 @@
     const ok = (x) => x.start != null && x.end != null;
     const ayahs = doc.ayahs.filter(ok).map((a) => ({ start: a.start, end: a.end, label: String(a.ayah_number), ayah: a.ayah_number }));
     if (doc.basmala && doc.basmala.start != null) ayahs.unshift({ start: doc.basmala.start, end: doc.basmala.end, label: "بسملة", ayah: 0 });
+    if (doc.istiadha && doc.istiadha.start != null) ayahs.unshift({ start: doc.istiadha.start, end: doc.istiadha.end, label: "استعاذة", ayah: -1 });
     const groups = (doc.breath_groups || []).filter((g) => g.start_time != null).map((g) => ({ start: g.start_time, end: g.end_time, label: g.text, ayahs: g.ayah_numbers, rep: !!g.is_repetition, at: g.starts_at || null }));
     const words = [];
+    if (doc.istiadha && doc.istiadha.words) doc.istiadha.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: -1, index: w.word_index, rep: false }));
     if (doc.basmala && doc.basmala.words) doc.basmala.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: 0, index: w.word_index, rep: !!w.is_repetition }));
     doc.ayahs.forEach((a) => a.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: a.ayah_number, index: w.word_index, rep: !!w.is_repetition })));
     const byStart = (x, y) => x.start - y.start;
@@ -183,9 +187,11 @@
     const ay = new Map(T.ayahs.map((a) => [a.ayah, a]));
     out.ayahs.forEach((a) => { const t = ay.get(a.ayah_number); if (t) { a.start = r(t.start); a.end = r(t.end); } });
     if (out.basmala && ay.has(0)) { out.basmala.start = r(ay.get(0).start); out.basmala.end = r(ay.get(0).end); }
+    if (out.istiadha && ay.has(-1)) { out.istiadha.start = r(ay.get(-1).start); out.istiadha.end = r(ay.get(-1).end); }
     const list = T.words.map((w) => Object.assign({}, w)).sort((x, y) => x.start - y.start);
     // a word read twice is matched to the reading it is (first, or read again), so the two never swap their times
     const place = (w, ayah) => { const t = list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word && x.rep === !!w.is_repetition) || list.find((x) => !x.used && x.ayah === ayah && x.index === w.word_index && x.label === w.word); if (t) { t.used = true; w.start = r(t.start); w.end = r(t.end); } };
+    if (out.istiadha && out.istiadha.words) out.istiadha.words.forEach((w) => place(w, -1));
     if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => place(w, 0));
     out.ayahs.forEach((a) => a.words.forEach((w) => place(w, a.ayah_number)));
     const flat = []; out.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((x, y) => x.start - y.start);
@@ -424,7 +430,7 @@
   /* Words never read again (Ahmad, 10 Dec: «الاستعاذة والبسملة والحروف في أوائل السور ليس فيها تكرار»): the basmala's, and
      the opening letters, the first word of these ayat. A going back into them is never timed, listed or added. */
   const LETTERS = new Set(["2:1", "3:1", "7:1", "10:1", "11:1", "12:1", "13:1", "14:1", "15:1", "19:1", "20:1", "26:1", "27:1", "28:1", "29:1", "30:1", "31:1", "32:1", "36:1", "38:1", "40:1", "41:1", "42:1", "42:2", "43:1", "44:1", "45:1", "46:1", "50:1", "68:1"]);
-  const fixedWord = (surah, ayah, index) => ayah === 0 || (index === 1 && LETTERS.has(surah + ":" + ayah));
+  const fixedWord = (surah, ayah, index) => ayah <= 0 || (index === 1 && LETTERS.has(surah + ":" + ayah));
   /* replaceStretch(doc, t0, t1, words): the words read from t0 to t1 seconds, as a second look at them gave them (the page's
      recheck of a going back): every word that began in the stretch is taken away and these put in, each { ayah_number,
      word_index, word, start, end, is_repetition }; the ayat they touch take their span from their words again, and the

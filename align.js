@@ -31,6 +31,8 @@
      in (0 for the first); o.last whether this is the last take; o.width the beam; o.back how many words back the path may go;
      o.fixed (optional) a flag per state: a blank flagged is never gone back to (the word after it is never read again);
      o.backAt (optional) a flag per frame of the take: a going back is taken only at a frame flagged (where the reader stopped).
+     o.entries (optional, the first take only) more states the path may begin in, each a blank before a word: the words before
+     it may be left unread (the isti'adha, which not every recording has). Each is scored as the start is, with nothing added.
      Returns { end (the state it ended in), score, visits: [[state, firstFrame, lastFrame + 1], ...] in time order }. A state can
      have more than one visit when the reading went back over it. */
   function take(head, P, st, o) {
@@ -45,6 +47,10 @@
     dp[0] = em(0, lo);
     if (W > 1) dp[1] = em(0, lo + 1);   // the first take may start in its first blank or its first unit (step 10)
     if (o.start > 0 && st[o.start] < 0 && W > 1) dp[1] = NEG;   // a later take goes on from the blank the take before ended in
+    if (o.start === 0 && o.entries) for (const e of o.entries) {   // or from a blank further on, the words before it not read
+      if (e - lo < W) dp[e - lo] = Math.max(dp[e - lo], em(0, e));
+      if (e + 1 - lo < W && st[e + 1] >= 0) dp[e + 1 - lo] = Math.max(dp[e + 1 - lo], em(0, e + 1));
+    }
     los[0] = lo;
     for (let t = 1; t < T; t++) {
       // slide the window: keep a quarter of it behind the best state, never moving back

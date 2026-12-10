@@ -183,6 +183,14 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const lv2 = new Float32Array(600).fill(-6); for (let i = 300; i < 368; i++) lv2[i] = -120; lv2[370] = -120; lv2[371] = -120; for (let i = 0; i < 20; i++) lv2[i] = -120;
   if (!mj.silences(lv2).pause(3.7, 3.78, 0.3, 2, 5)) fails.push("munajjam pause: a dip of 20 ms in the gap hid the silence beside it");
 }
+// an entry after the first words (the isti'adha): a recording without them begins there; one with them still reads them
+{
+  const P = [2, 3, 4], pw = [0, 0, 1], { st, unitState } = tz.states(P, pw), entry = unitState[2] - 1, C = 5;
+  const headOf = (seq) => { const v = new Float32Array(seq.length * C).fill(-20); seq.forEach((c, t) => { v[t * C + c] = 0; }); return { frames: seq.length, classes: C, values: v }; };
+  const words = (h) => tz.spoken(tz.take(h, P, st, { start: 0, last: true, width: 1e9, back: 0, entries: [entry] }).visits, st, pw).words.map((w) => w.word).join(",");
+  if (words(headOf([0, 4, 4, 0])) !== "1") fails.push("align entries: without the first words the path did not begin after them: " + words(headOf([0, 4, 4, 0])));
+  if (words(headOf([0, 2, 3, 0, 4, 0])) !== "0,1") fails.push("align entries: with the first words read they were skipped: " + words(headOf([0, 2, 3, 0, 4, 0])));
+}
 console.log(`tazmin: ${checked} cases with the engine's spans; ${correct} correct recitations, none going back` + (fails.length ? ` — ${fails.length} failures` : ""));
 fails.slice(0, 20).forEach((x) => console.log("  " + x));
 if (!checked || fails.length) process.exit(1);

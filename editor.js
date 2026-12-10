@@ -234,7 +234,7 @@
           if (x2 - x1 > 14) {
             ctx.save(); ctx.beginPath(); ctx.rect(x1 + 3, y, x2 - x1 - 6, ROW); ctx.clip();
             ctx.fillStyle = ink; ctx.font = (cur ? "bold " : "") + "15px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = "rtl";
-            const lab = k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ " : "") + (k === "words" && !it.rep && flag.has(it.ayah + ":" + it.index) ? "⚑ " : "") + it.label;   // ↺: read again after going back; ⚑: a place to listen to
+            const lab = k === "ayahs" ? (it.ayah === 0 ? "البسملة" : it.ayah < 0 ? "الاستعاذة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ " : "") + (k === "words" && !it.rep && flag.has(it.ayah + ":" + it.index) ? "⚑ " : "") + it.label;   // ↺: read again after going back; ⚑: a place to listen to
             ctx.fillText((cur ? "▸ " : "") + lab, (Math.max(x1, 0) + Math.min(x2, w)) / 2, y + ROW / 2); ctx.restore();
             if (cur) { ctx.fillStyle = ink; ctx.fillRect(x1 + 3, y + ROW - 8, x2 - x1 - 6, 2); }
           }
@@ -476,7 +476,7 @@
     function paintDetail() {
       detail.innerHTML = ""; if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا. المثلث المفرّغ ▽ أعلى صفّي الآيات والجمل موضع القص، يُحسب من الأزمنة الحقيقية ونوع التلاوة (" + (S.doc.recording === "reverb" ? "فيها صدى: قبل بدء الصوت" : "خام: منتصف السكتة") + ").")); return; }
       const it = items(S.sel.k)[S.sel.i]; if (!it) return;
-      const name = ROWS.find((r) => r[0] === S.sel.k)[1], lab = S.sel.k === "ayahs" ? (it.ayah === 0 ? "البسملة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ إعادة: " : "") + it.label + (it.at && it.rep ? " (رجع إلى آية " + AR(it.at.ayah_number) + "، الكلمة " + AR(it.at.word_index) + ")" : "");
+      const name = ROWS.find((r) => r[0] === S.sel.k)[1], lab = S.sel.k === "ayahs" ? (it.ayah === 0 ? "البسملة" : it.ayah < 0 ? "الاستعاذة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ إعادة: " : "") + it.label + (it.at && it.rep ? " (رجع إلى آية " + AR(it.at.ayah_number) + "، الكلمة " + AR(it.at.word_index) + ")" : "");
       const num = (e) => { const inp = el("input", { type: "number", step: "0.01", value: it[e].toFixed(3), "aria-label": e === "start" ? "البداية بالثواني" : "النهاية بالثواني" }); inp.onchange = () => { push(); edgeMove(S.sel.k, S.sel.i, e, +inp.value); mark(); paintDetail(); }; return inp; };
       detail.append(el("strong", {}, name + ": " + lab), el("label", {}, "البداية ", num("start")), el("label", {}, "النهاية ", num("end")),
         el("span", { class: "hint" }, "المدة " + (it.end - it.start).toFixed(2) + " ث" + cutText()),
@@ -484,7 +484,7 @@
         btn("▶ استمع", "", () => playItem()), btn("السابق ◂", "←", () => { setActive(S.sel.k); step(-1); }), btn("▸ التالي", "→", () => { setActive(S.sel.k); step(1); }));
     }
     function cutsFor(k) {   // as the saved file will have them: the sentences after the basmala, as its cuts are made
-      const bas = k === "groups" ? items("ayahs").filter((a) => a.ayah === 0).map((a) => ({ start: a.start, end: a.end })) : [];
+      const bas = k === "groups" ? items("ayahs").filter((a) => a.ayah <= 0).map((a) => ({ start: a.start, end: a.end })) : [];
       const cs = Munajjam.cutSeq(bas.concat(items(k).map((it) => ({ start: it.start, end: it.end }))), S.dur, S.doc.recording === "reverb" ? "reverb" : "dry", S.doc.cut_lead == null ? 0.2 : S.doc.cut_lead, S.sil);
       return cs.slice(bas.length);
     }
@@ -507,7 +507,7 @@
       if (!force && ai === textAyah && nowKey === textWord) return; textAyah = ai; textWord = nowKey;
       textBox.innerHTML = ""; if (!a) return;
       const ws = W_.filter((w) => w.ayah === a.ayah && !w.rep);
-      textBox.append(el("div", { class: "ed-text-h" }, (a.ayah === 0 ? "البسملة" : "الآية " + AR(a.ayah)) + " · " + clock(a.start) + " – " + clock(a.end)));
+      textBox.append(el("div", { class: "ed-text-h" }, (a.ayah === 0 ? "البسملة" : a.ayah < 0 ? "الاستعاذة" : "الآية " + AR(a.ayah)) + " · " + clock(a.start) + " – " + clock(a.end)));
       const body = el("p", { class: "ed-text-b" });
       ws.forEach((w) => {
         const i = W_.indexOf(w), on = nowKey === w.ayah + ":" + w.index;
@@ -522,7 +522,7 @@
       L.forEach((a, i) => {
         const cur = t >= a.start && t < a.end, sel = S.sel && S.sel.k === k && S.sel.i === i;
         // an ayah: its number and first words; a sentence: its number, the ayat it spans, ↺ where the reciter went back, and its words
-        const n = k === "groups" ? AR(i + 1) + (a.rep ? " ↺" : "") : a.ayah === 0 ? "البسملة" : AR(a.ayah);
+        const n = k === "groups" ? AR(i + 1) + (a.rep ? " ↺" : "") : a.ayah === 0 ? "البسملة" : a.ayah < 0 ? "الاستعاذة" : AR(a.ayah);
         const span = (a.ayahs || []).length ? "﴿" + AR(a.ayahs[0]) + (a.ayahs.length > 1 ? "–" + AR(a.ayahs[a.ayahs.length - 1]) : "") + "﴾ " : "";
         const words = k === "groups" ? span + a.label : items("words").filter((w) => w.ayah === a.ayah).slice(0, 6).map((w) => w.label).join(" ");
         const b = el("button", { class: "ed-ay" + (cur ? " cur" : "") + (sel ? " sel" : ""), title: k === "groups" && a.rep ? "↺ رجع القارئ في أولها إلى كلمات قبلها" : "", onclick: () => { S.sel = { k, i }; setActive(k); paintDetail(); playItem(); paintList(); } },
