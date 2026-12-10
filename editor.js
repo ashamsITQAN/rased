@@ -14,11 +14,16 @@
 
   function open(host, o) {
     // o: { doc, file (the audio File), save: async (doc) => void, name, warn }
+    /* one review at a time (Ahmad, 10 Dec: «صوتا عمل ولا أدرى أي سورة هو… بسبب تداخل الأصوات»): the review opened before
+       in this place is closed first, its sound stopped and its keys and loop let go (the place itself stays on the page, so
+       the old one, still "connected", went on answering the space bar and playing its own surah) */
+    if (host._close) host._close();
     host.innerHTML = "";
+    let alive = true;
     const S = { gain: 1, doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
     S.orig = JSON.stringify(S.T); S.origDoc = o.doc;
     host._editor = S;   // for the page's own checks (tests in the browser)
-    const audio = el("audio", { preload: "auto" }); audio.src = URL.createObjectURL(o.file);
+    const url = URL.createObjectURL(o.file), audio = el("audio", { preload: "auto" }); audio.src = url;
     // the bar
     const status = el("span", { class: "ed-dirty", role: "status" }, "");
     const time = el("span", { class: "ed-time" }, "0:00.00");
@@ -324,14 +329,15 @@
       if (h.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); }
       canvas.focus(); ev.preventDefault();
     });
-    window.addEventListener("mouseup", (ev) => {
+    const onUp = (ev) => {
       const d = S.drag; S.drag = null; if (!d) return;
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
       if (d.zone === "rep") { if (d.moved) repeatMove(d.gi, d.repT); else { S.sel = { k: "groups", i: d.gi }; setActive("groups"); paintDetail(); seek(Math.max(0, items("groups")[d.gi].start - 1)); } return; }
       if (d.moved) { if (d.edge) { S.sel = { k: d.k, i: d.edge.i }; setActive(d.k); paintDetail(); } return; }
       if (d.zone === "wave") seek(x2t(x));
       else if (d.zone === "row") { setActive(d.k); if (d.inside >= 0) { S.sel = { k: d.k, i: d.inside }; paintDetail(); playItem(); } else seek(x2t(x)); }
-    });
+    };
+    window.addEventListener("mouseup", onUp);
     canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault(); const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
       const onWave = ev.clientY - r.top < rowY(0);   // over the overview, the axis and the wave the wheel zooms; over the rows it scrolls
@@ -387,11 +393,17 @@
     function quietBefore(a, t0) { const q = S.sil && S.sil.longest(a, t0 + 0.05); return q && q[1] >= t0 - 0.15 ? q[0] : t0; }
     function repeatAsk(xi, t0) {
       const W_ = items("words"), close = () => btn("إلغاء", "", () => { rpBox.hidden = true; });
-      if (xi == null) xi = S.sel && S.sel.k === "words" ? S.sel.i : W_.findIndex((w) => audio.currentTime >= w.start && audio.currentTime < w.end);
+      // the word chosen, or the one the cursor is in, or the one before the gap the cursor is in (an edge split apart: the
+      // going back after a silence the reviewer opened, Ahmad, al-Isra 70)
+      const ct = audio.currentTime, inGap = (i) => W_[i].end <= ct && (!W_[i + 1] || W_[i + 1].start > ct);
+      if (xi == null) xi = S.sel && S.sel.k === "words" ? S.sel.i : W_.findIndex((w) => ct >= w.start && ct < w.end);
+      if (xi == null || xi < 0) xi = W_.findIndex((w, i) => inGap(i));
       const X = W_[xi]; rpBox.innerHTML = ""; rpBox.hidden = false;
       if (!X) { rpBox.append(el("p", {}, "اختر في صف الكلمات الكلمة التي فيها الإعادة، أو ضع المؤشر داخلها، ثم اضغط «↺ أضف إعادة»."), close()); return; }
       if (t0 == null) { const d = (S.doc.doubts || []).find((q) => q.ayah_number === X.ayah && q.word_index === X.index && Math.abs(q.start - X.start) < 0.05); t0 = d ? d.quiet[1] : audio.currentTime; }
-      if (!(t0 > X.start + 0.1 && t0 < X.end - 0.1)) { rpBox.append(el("p", {}, "ضع المؤشر داخل «" + X.label + "» حيث بدأ القارئ يعيد (بعد السكتة)، ثم اضغط «↺ أضف إعادة»."), close()); return; }
+      // where the going back begins: inside the word's time, or in the gap after it, up to the next word
+      const N = W_[xi + 1], upTo = N && N.start > X.end ? N.start : X.end - 0.1;
+      if (!(t0 > X.start + 0.1 && t0 < upTo)) { rpBox.append(el("p", { role: "alert" }, "⚠ المؤشر الآن عند " + clock(t0) + "، خارج «" + X.label + "» (" + clock(X.start) + " – " + clock(upTo) + "). ضع المؤشر داخلها، أو في الفراغ بعدها، حيث بدأ القارئ يعيد (بعد السكتة)، ثم اضغط «↺ أضف إعادة»."), close()); return; }
       if (!o.repeat) { rpBox.append(el("p", {}, "حساب الإعادة يحتاج النموذج، وهو غير متاح هنا."), close()); return; }
       // the words read before it, in order: the reading may have gone back to any of the last 15, or to this word itself
       const fx = (w) => Munajjam.fixedWord(S.doc.surah_number, w.ayah, w.index);
@@ -400,7 +412,7 @@
       const row = el("div", { class: "ed-rp-words" });
       row.append(el("button", { class: "main", title: "يختار البرنامج كلمة الرجوع من الصوت", onclick: () => repeatDo(X, null, t0) }, "✦ اختر آليًا"));
       before.forEach((w) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة", () => repeatDo(X, w, t0))));
-      rpBox.append(el("p", {}, el("strong", {}, "↺ إعادة: "), "بدأ القارئ يعيد عند " + clock(t0) + " داخل «" + X.label + "» (آية " + AR(X.ayah) + "). إلى أي كلمة رجع؟"), row,
+      rpBox.append(el("p", {}, el("strong", {}, "↺ إعادة: "), "بدأ القارئ يعيد عند " + clock(t0) + (t0 >= X.end ? " بعد «" : " داخل «") + X.label + "» (آية " + AR(X.ayah) + "). إلى أي كلمة رجع؟"), row,
         el("p", { class: "hint" }, "تُحسب أزمنة الكلمات المعادة من الصوت بالنموذج، وتبدأ عندها جملة جديدة عليها ↺، وعلى الموجة علامة ↺ تسحبها إن لم تكن في مكانها. «↶ تراجع» يزيلها."), close());
       rpBox.scrollIntoView({ block: "nearest" });
     }
@@ -523,7 +535,7 @@
     }
     audio.addEventListener("timeupdate", follow_); audio.addEventListener("seeked", follow_);
     function tick() {
-      if (!host.isConnected) return;
+      if (!alive || !host.isConnected) return;
       if (!audio.paused) {
         const t = audio.currentTime;
         if (S.stopAt != null && t >= S.stopAt) { if (S.loop && S.segStart != null) audio.currentTime = S.segStart; else { audio.pause(); S.stopAt = null; } }
@@ -537,7 +549,7 @@
     audio.addEventListener("play", () => { playBtn.textContent = "⏸ إيقاف"; });
     audio.addEventListener("pause", () => { playBtn.textContent = "▶ تشغيل"; draw(); });
     const keys = (ev) => {
-      if (!host.isConnected) { document.removeEventListener("keydown", keys); return; }
+      if (!alive || !host.isConnected) { document.removeEventListener("keydown", keys); return; }
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
       const k = ev.key;
       if (k === " ") { ev.preventDefault(); toggle(); }
@@ -551,8 +563,13 @@
       else if ((ev.ctrlKey || ev.metaKey) && (k === "s" || k === "S")) { ev.preventDefault(); save(); }
     };
     document.addEventListener("keydown", keys);
-    window.addEventListener("beforeunload", (ev) => { if (S.dirty && host.isConnected) { ev.preventDefault(); ev.returnValue = ""; } });
-    new ResizeObserver(resize).observe(canvas);
+    const onLeave = (ev) => { if (alive && S.dirty && host.isConnected) { ev.preventDefault(); ev.returnValue = ""; } };
+    window.addEventListener("beforeunload", onLeave);
+    const ro = new ResizeObserver(resize); ro.observe(canvas);
+    host._close = () => {
+      alive = false; host._close = null; audio.pause(); audio.removeAttribute("src"); audio.load(); URL.revokeObjectURL(url);
+      document.removeEventListener("keydown", keys); window.removeEventListener("mouseup", onUp); window.removeEventListener("beforeunload", onLeave); ro.disconnect();
+    };
     setActive("words"); paintDetail(); paintList(); resize(); requestAnimationFrame(tick);
     S.pps = 120;
     return { state: S, audio, draw, isDirty: () => S.dirty };
