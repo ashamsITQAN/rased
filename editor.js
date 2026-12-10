@@ -80,7 +80,7 @@
       // the places to listen to (munajjam.js regroup): a silence inside one word's time, where a going back was not timed
       const DQ = S.doc.doubts || [];
       const fd = sec("⏸ إعادات محتملة لم تُضف", DQ.length);
-      fd.append(el("p", { class: "hint" }, DQ.length ? "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت؛ الأغلب أن القارئ وقف ثم رجع ولم يرصد النموذج الرجوع، ولم يتفق المقياسان على كلمة الرجوع فلم تُضف. على الموجة بالأحمر وعليها ⏸. استمع، ثم «↺ أضف إعادة»." : "لا شيء."));
+      fd.append(el("p", { class: "hint" }, DQ.length ? "في كل منها سكتة داخل زمن كلمة واحدة، قبلها صوت وبعدها صوت، ولم يجد النموذج بعدها رجوعًا. على الموجة بالأحمر وعليها ⏸. استمع: إن كان القارئ رجع فاضغط «↺ أضف إعادة»، وإن كانت سكتة بين كلمتين فافصل الحدّ بزر «✂» واسحبه." : "لا شيء."));
       DQ.forEach((d) => {
         const listen = el("button", { class: "ed-ay", onclick: go(() => {
           const i = wordOf(d); if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
@@ -104,7 +104,7 @@
       const AU = (S.doc.repeats_added || []).filter((x) => x.by !== "hand");
       if (AU.length) {
         const fa = sec("↺ إعادات أضافها البرنامج أو صحّحها", AU.length);
-        fa.append(el("p", { class: "hint" }, "«أُضيفت»: سكتة داخل كلمة اتفق فيها مقياسان على كلمة الرجوع. «صُحّحت» أو «حُذفت»: إعادة رصدها التزمين، ثم نظر البرنامج في المقطع وحده فوجد قراءة أخرى يوافقها النموذج أكثر. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));
+        fa.append(el("p", { class: "hint" }, "«أُضيفت»: سكتة داخل زمن كلمة، بعدها قراءة يطابقها النموذج أكثر إن كانت رجوعًا إلى هذه الكلمة. «صُحّحت» أو «حُذفت»: إعادة رصدها التزمين، ثم نظر البرنامج في المقطع وحده فوجد قراءة أخرى يوافقها النموذج أكثر. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));
         AU.forEach((x) => fa.append(el("button", { class: "ed-ay", onclick: go(() => { const gi = items("groups").findIndex((g) => g.rep && Math.abs(g.start - x.at) < 0.3); if (gi >= 0) { S.sel = { k: "groups", i: gi }; setActive("groups"); paintDetail(); } seek(Math.max(0, x.at - 2)); audio.play(); }) },
           el("span", { class: "n" }, (x.restart ? "↺ " : "✕ ") + "آية " + AR(x.inside.ayah_number)),
           el("span", { class: "tx" }, x.by === "recheck" ? (x.restart ? "صُحّحت: رجع إلى «" + x.restart.word + "»" : "حُذفت: لا إعادة هنا") + (x.was ? " (كانت من «" + x.was.word + "»)" : " (لم تكن)") : "أُضيفت: رجع إلى «" + x.restart.word + "» (" + AR(x.words) + (x.words > 2 && x.words <= 10 ? " كلمات" : " كلمة") + ")"), el("span", { class: "t" }, clock(x.at)))));

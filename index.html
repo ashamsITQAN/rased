@@ -280,7 +280,8 @@ const STAGES = [
   { key: "sentences", v: 2, name: "الجمل والقص" },
   { key: "recheck", v: 1, name: "مراجعة الإعادات" },
   // 2: a place to listen to at an ayah's first word, with no going back, is the stop at the ayah's end (an-Nisa 74, Ahmad)
-  { key: "auto", v: 2, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
+  // 3: the going back the timing head fits best, without the measure of lengths (al-Anfal 26, Ahmad)
+  { key: "auto", v: 3, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
   // the time between two words of one sentence given to the word whose letter holds it (Ahmad, 10 Dec: «صاحب الحرف»)
   { key: "gaps", v: 1, name: "سدّ الفجوات بين الكلمات" },
 ];
@@ -633,9 +634,11 @@ async function recheckBacks(doc, file, sil, audio, onStep) {
   window.__recheckLog = log;   // for checks in the browser
   return log.length ? Munajjam.regroup(doc, sil) : doc;
 }
-/* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); at
-   the first word of an ayah, one with no going back is the stop at the ayah's end (Munajjam.ayahStop); the others stay
-   places to listen to. */
+/* autoRepeats: at each place to listen to, the going back the timing head fits best is added (by "auto"), as recheckBacks
+   keeps it: Ahmad's ears found it right at at-Tawba 2-3, 4, 16, 94 and al-Anfal 26, where the measure of lengths missed
+   at-Tawba 16 and al-Anfal 26 (until 10 Dec both measures had to agree, and al-Anfal 26 stayed a place to listen to). When
+   it fits best with no going back (the word itself read once after the silence: an-Nisa 74, 81, 91), at the first word
+   of an ayah that is the stop at the ayah's end (Munajjam.ayahStop); elsewhere it stays a place to listen to. */
 async function autoRepeats(doc, file, sil, audio, onStep) {
   if (!sil) return doc;
   const list = (doc.doubts || []).slice();
@@ -644,7 +647,10 @@ async function autoRepeats(doc, file, sil, audio, onStep) {
     if ((doc.hand_spans || []).some(([x, y]) => d.end > x && d.start < y)) continue;   // a place changed by hand
     try {
       const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
-      if (f && f.agree) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
+      // the reading the timing head fits best (al-Anfal 26, Ahmad: back to فَآوَاكُمْ, -41 against -83, where the lengths
+      // picked وَأَيَّدَكُم); read again from the word itself is the word read once after the silence: no going back
+      const self = f && f.byScore.ayah_number === d.ayah_number && f.byScore.word_index === d.word_index;
+      if (f && !self) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
       else doc = Munajjam.ayahStop(doc, d, sil) || doc;   // at an ayah's first word: the stop at the ayah's end (an-Nisa 74)
     } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
   }
