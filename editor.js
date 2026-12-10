@@ -2,8 +2,10 @@
    words. A mark is moved in its own row only; the other rows do not move with it. Two items of one row that touch share
    their mark and move together. Keys: Space play/pause, 1 2 3 the active row, M the active row's nearest mark to the
    playhead, [ and ] the selected item's start or end to the playhead, ← → the previous or next item of the active row,
-   ↑ ↓ the previous or next ayah, + − zoom, 0 the whole file, Ctrl+Z undo, Ctrl+S save. The wheel over the wave zooms where
-   the pointer is (with Shift it scrolls); over the rows it scrolls (with Ctrl it zooms). */
+   ↑ ↓ the previous or next ayah, + − zoom, 0 the whole file, Ctrl+Z undo, Ctrl+S save. The wheel zooms, anywhere on the wave
+   and the rows, keeping the moment under the pointer where it is (playing, the playhead), wider or narrower on both sides
+   alike; with Shift, or sideways, it scrolls (Ahmad, 10 Dec: over the rows it scrolled, and rolled up it took him toward
+   the start of the file). */
 (function (root) {
   "use strict";
   const ROWS = [["ayahs", "الآيات"], ["groups", "الجمل"], ["words", "الكلمات"]];
@@ -149,7 +151,7 @@
     const zb = (text, title, fn) => el("button", { type: "button", title, onclick: (e) => { e.stopPropagation(); fn(); canvas.focus(); } }, text);
     gainBtn.onclick = (e) => { e.stopPropagation(); S.gain = S.gain >= 8 ? 1 : S.gain * 2; draw(); canvas.focus(); };
     const zbox = el("div", { class: "ed-zoom", role: "group", "aria-label": "تكبير الموجة وتصغيرها" },
-      zb("＋", "تكبير (+ أو العجلة فوق الموجة)", () => zoom(1.5)), zb("－", "تصغير (−)", () => zoom(1 / 1.5)), zb("⤢ الكل", "السورة كلها (0)", () => fitAll()), gainBtn, zLabel);
+      zb("＋", "تكبير (+ أو عجلة الماوس حيث المؤشر؛ ومع Shift تمرير)", () => zoom(1.5)), zb("－", "تصغير (−)", () => zoom(1 / 1.5)), zb("⤢ الكل", "السورة كلها (0)", () => fitAll()), gainBtn, zLabel);
     const after = canvas.nextSibling, wrap = el("div", { class: "ed-wrap" }, canvas, zbox); host.insertBefore(wrap, after);
     // time runs left to right, as in audio programs (Ahmad, 9 Dec): the start of the window is at the left edge
     const x2t = (x) => S.t0 + x / S.pps, t2x = (t) => (t - S.t0) * S.pps;   // time runs left to right, as in audio programs (Ahmad)
@@ -340,8 +342,8 @@
     window.addEventListener("mouseup", onUp);
     canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault(); const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
-      const onWave = ev.clientY - r.top < rowY(0);   // over the overview, the axis and the wave the wheel zooms; over the rows it scrolls
-      if (!ev.shiftKey && (ev.ctrlKey || (onWave && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)))) zoom(ev.deltaY < 0 ? 1.25 : 0.8, audio.paused ? x2t(x) : audio.currentTime); else { S.t0 += ((ev.deltaY || ev.deltaX) / S.pps) * 0.8; draw(); }
+      // the wheel zooms everywhere (the wave and the rows); Shift or a sideways wheel scrolls
+      if (!ev.shiftKey && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)) zoom(ev.deltaY < 0 ? 1.25 : 0.8, audio.paused ? x2t(x) : audio.currentTime); else { S.t0 += ((ev.deltaX || ev.deltaY) / S.pps) * 0.8; draw(); }
     }, { passive: false });
 
     function fitAll() { S.pps = W() / Math.max(1, S.dur); S.t0 = 0; draw(); }
