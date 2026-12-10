@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تزمين التلاوات</title>
 <script src="quranlab-key.js"></script>
-<script src="align.js?v=4"></script>
-<script src="audio.js?v=4"></script>
-<script src="munajjam.js?v=4"></script>
-<script src="editor.js?v=4"></script>
-<script src="review.js?v=4"></script>
-<script src="mp3header.js?v=4"></script>
+<script src="align.js?v=5"></script>
+<script src="audio.js?v=5"></script>
+<script src="munajjam.js?v=5"></script>
+<script src="editor.js?v=5"></script>
+<script src="review.js?v=5"></script>
+<script src="mp3header.js?v=5"></script>
 <style>
   :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
@@ -48,6 +48,7 @@
   .ed-mid { display: flex; gap: 14px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
   .ed-bar select { width: auto; }
   .ed-rows button[aria-checked=true] { background: var(--g); color: #fff; }
+  .ed-tools button[aria-pressed=true] { background: var(--gold); color: #fff; font-weight: 700; border-style: dashed; }
   .ed-chk { display: inline-flex; gap: 4px; align-items: center; font-weight: 400; margin: 0 6px; }
   .ed-time { margin-inline-start: auto; direction: ltr; font-variant-numeric: tabular-nums; font-weight: 700; }
   .ed-canvas { display: block; width: 100%; direction: ltr; border: 1px solid var(--line); border-radius: 8px; outline: none; }
@@ -274,9 +275,12 @@ const STAGES = [
   // 2: a going back only at a stop, and never into the basmala or the opening letters (10 Dec, 05eb9cd); the files timed
   // before it (Badr's mushaf, timed while the tool changed, Ahmad: «أعد العمل على المصحف كله») are timed again
   { key: "words", v: 2, name: "أزمنة الكلمات" },
-  { key: "sentences", v: 1, name: "الجمل والقص" },
+  // 2: a dip under 30 ms in the gap between two words no longer hides the silence beside it (an-Nisa 168-169), and the
+  // words' edges at the stops are measured again (EDGES 3), so a stop found so ends its word where the sound ends
+  { key: "sentences", v: 2, name: "الجمل والقص" },
   { key: "recheck", v: 1, name: "مراجعة الإعادات" },
-  { key: "auto", v: 1, name: "الإعادات التي فاتت النموذج" },
+  // 2: a place to listen to at an ayah's first word, with no going back, is the stop at the ayah's end (an-Nisa 74, Ahmad)
+  { key: "auto", v: 2, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
   // the time between two words of one sentence given to the word whose letter holds it (Ahmad, 10 Dec: «صاحب الحرف»)
   { key: "gaps", v: 1, name: "سدّ الفجوات بين الكلمات" },
 ];
@@ -629,8 +633,9 @@ async function recheckBacks(doc, file, sil, audio, onStep) {
   window.__recheckLog = log;   // for checks in the browser
   return log.length ? Munajjam.regroup(doc, sil) : doc;
 }
-/* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); the
-   others stay places to listen to. */
+/* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); at
+   the first word of an ayah, one with no going back is the stop at the ayah's end (Munajjam.ayahStop); the others stay
+   places to listen to. */
 async function autoRepeats(doc, file, sil, audio, onStep) {
   if (!sil) return doc;
   const list = (doc.doubts || []).slice();
@@ -640,6 +645,7 @@ async function autoRepeats(doc, file, sil, audio, onStep) {
     try {
       const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
       if (f && f.agree) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
+      else doc = Munajjam.ayahStop(doc, d, sil) || doc;   // at an ayah's first word: the stop at the ayah's end (an-Nisa 74)
     } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
   }
   return doc;

@@ -39,9 +39,12 @@
     const dlg = el("dialog", { class: "ed-dlg", "aria-label": "مواضع المراجعة والسماع" });
     const dlgBtn = el("button", { title: "مواضع المراجعة والسماع، والإعادات التي أضافها البرنامج" });
     dlgBtn.onclick = () => { paintRv(); dlg.showModal(); };
+    const apartBtn = el("button", { "aria-pressed": "false", title: "حدّ مشترك بين كلمتين (أو آيتين أو جملتين) يتحرك منه طرف واحد ويبقى الآخر، فتفتح بينهما سكتة. اسحبه إلى اليمين فتتحرك بداية التالية، أو إلى اليسار فتتحرك نهاية السابقة. وتبقى بداية أول كلمة مع بداية آيتها وجملتها. يعمل كذلك بالضغط على Alt أثناء السحب." });
+    const paintApart = () => { apartBtn.setAttribute("aria-pressed", String(!!S.apart)); apartBtn.textContent = S.apart ? "✂ الفصل مفعّل: طرف واحد يتحرك" : "⛓ الحدود مربوطة (اضغط للفصل)"; apartBtn.classList.toggle("on", !!S.apart); };
+    apartBtn.onclick = () => { S.apart = !S.apart; paintApart(); }; paintApart();
     const tools = el("div", { class: "ed-tools" },
       btn("M  انقل أقرب علامة إلى المؤشر", "M", () => moveNearest()), btn("[  البداية عند المؤشر", "[", () => setEdge("start")), btn("]  النهاية عند المؤشر", "]", () => setEdge("end")),
-      btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
+      apartBtn, btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
       btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(true); S.T = JSON.parse(S.orig); S.doc = S.origDoc; S.sel = null; mark(); } }),
       btn("↺ أضف إعادة", "في الكلمة المختارة إعادة لم تُرصد: ضع المؤشر حيث بدأ القارئ يعيد، ثم اختر الكلمة التي رجع إليها", () => repeatAsk()),
       btn("💾 احفظ", "Ctrl+S", () => save()), dlgBtn);
@@ -66,7 +69,8 @@
     const go = (f) => () => { dlg.close(); f(); };
     function dlgCount() {
       const n = ((RV && RV.places) || []).length, q = (S.doc.doubts || []).length, a = (S.doc.repeats_added || []).filter((x) => x.by !== "hand").length;
-      dlgBtn.textContent = "⚑ المراجعة " + AR(n) + " · ⏸ للسماع " + AR(q) + " · ↺ آليًا " + AR(a);
+      const st = (S.doc.ayah_stops || []).length;
+      dlgBtn.textContent = "⚑ المراجعة " + AR(n) + " · ⏸ للسماع " + AR(q) + " · ↺ آليًا " + AR(a) + (st ? " · ⏹ سكتات " + AR(st) : "");
     }
     function paintRv() {
       rv.innerHTML = ""; dlgCount();
@@ -86,6 +90,16 @@
         add.onclick = go(() => { const i = wordOf(d); if (i < 0) { status.textContent = "لم أجد الكلمة (عُدّلت؟)"; return; } S.sel = { k: "words", i }; setActive("words"); paintDetail(); repeatAsk(i, d.quiet[1]); });
         fd.append(el("div", { class: "ed-dq" }, listen, add));
       });
+      // the stops at an ayah's end the timing had put inside the next ayah's first word (munajjam.js ayahStop), to hear
+      const AS = S.doc.ayah_stops || [];
+      if (AS.length) {
+        const fs = sec("⏹ سكتات رؤوس الآي أعادها البرنامج إلى مكانها", AS.length);
+        fs.append(el("p", { class: "hint" }, "كان النموذج قد جعل السكتة بين الآيتين داخل أول كلمة من الآية التالية، ومعها آخر مدّ الآية السابقة. فصارت الآية السابقة تنتهي حيث يسكت الصوت، والتالية تبدأ حيث يعود. استمع للتأكد."));
+        AS.forEach((x) => fs.append(el("button", { class: "ed-ay", onclick: go(() => {
+          const i = items("words").findIndex((w) => w.ayah === x.ayah_number && w.index === x.word_index && !w.rep); if (i >= 0) { S.sel = { k: "words", i }; setActive("words"); paintDetail(); }
+          seek(Math.max(0, x.quiet[0] - 2)); audio.play();
+        }) }, el("span", { class: "n" }, "⏹ آية " + AR(x.ayah_number)), el("span", { class: "tx" }, "«" + x.prev.word + "» ⏹ «" + x.word + "» — سكتة " + AR((x.quiet[1] - x.quiet[0]).toFixed(2)).replace(".", "٫") + " ث"), el("span", { class: "t" }, clock(x.quiet[0])))));
+      }
       // the goings back the tool added itself: to hear, and to move their ↺ mark on the wave if it is not in place
       const AU = (S.doc.repeats_added || []).filter((x) => x.by !== "hand");
       if (AU.length) {
@@ -250,26 +264,41 @@
     /* A mark that is the same moment in another row moves with it: the start of an ayah's (or a sentence's) first word is the
        start of the sentence and of the ayah, and the end of its last word their end. Each mark keeps its own limits; the
        move goes as far as all of them allow. */
-    function edgeMove(k, i, e, t) {
+    /* Apart (Ahmad, 10 Dec: «أداة تمكنني من فك الارتباط مؤقتا»: the model gave the stop between two ayat to the first word of
+       the next, and the end of one word and the start of the next moved as one): a mark that two items of a row share moves
+       one side only, the other staying where it is, so a silence can be opened between them; which side, from where the mark
+       goes: later, the start of the item after; earlier, the end of the item before. The marks of the other rows at the same
+       moment still move with it (the first word's start with its ayah's and its sentence's). Brought back to its
+       neighbour, the mark is shared again. On while the ✂ button is pressed, or the Alt key held when dragging. */
+    function side(k, i, e, t) {
+      const L = items(k), it = L[i];
+      if (e === "end" && t > it.end && L[i + 1] && Math.abs(L[i + 1].start - it.end) < 0.0015) return { i: i + 1, e: "start" };
+      if (e === "start" && t < it.start && L[i - 1] && Math.abs(L[i - 1].end - it.start) < 0.0015) return { i: i - 1, e: "end" };
+      return { i, e };
+    }
+    function edgeMove(k, i, e, t, apart) {
+      if (apart === undefined) apart = S.apart;
+      if (apart) ({ i, e } = side(k, i, e, t));
       const at = items(k)[i][e], marks = [];
       ROWS.forEach(([r]) => items(r).forEach((it, j) => { if (Math.abs(it[e] - at) < 0.0015) marks.push([r, j]); }));
-      let lo = -Infinity, hi = Infinity; marks.forEach(([r, j]) => { const b = bounds(r, j, e); lo = Math.max(lo, b[0]); hi = Math.min(hi, b[1]); });
+      let lo = -Infinity, hi = Infinity; marks.forEach(([r, j]) => { const b = bounds(r, j, e, apart); lo = Math.max(lo, b[0]); hi = Math.min(hi, b[1]); });
       if (lo > hi) { lo = hi = at; }
-      t = Math.max(lo, Math.min(hi, t)); marks.forEach(([r, j]) => edgeMove1(r, j, e, t));
+      t = Math.max(lo, Math.min(hi, t)); marks.forEach(([r, j]) => edgeMove1(r, j, e, t, apart));
+      return { i, e };
     }
-    function bounds(k, i, e) {   // how far one mark may go in its own row
+    function bounds(k, i, e, apart) {   // how far one mark may go in its own row
       const L = items(k), it = L[i];
-      if (e === "start") { const p = L[i - 1], linked = p && Math.abs(p.end - it.start) < 0.0015; return [linked ? p.start + MIN : p ? p.end : 0, it.end - MIN]; }
-      const n = L[i + 1], linked = n && Math.abs(n.start - it.end) < 0.0015; return [it.start + MIN, linked ? n.end - MIN : n ? n.start : S.dur];
+      if (e === "start") { const p = L[i - 1], linked = !apart && p && Math.abs(p.end - it.start) < 0.0015; return [linked ? p.start + MIN : p ? p.end : 0, it.end - MIN]; }
+      const n = L[i + 1], linked = !apart && n && Math.abs(n.start - it.end) < 0.0015; return [it.start + MIN, linked ? n.end - MIN : n ? n.start : S.dur];
     }
-    function edgeMove1(k, i, e, t) {   // move one mark of one row, with the item it touches in that row, never past its neighbours
+    function edgeMove1(k, i, e, t, apart) {   // move one mark of one row, with the item it touches in that row (unless apart), never past its neighbours
       const L = items(k), it = L[i];
       if (e === "start") {
-        const p = L[i - 1], linked = p && Math.abs(p.end - it.start) < 0.0015;
+        const p = L[i - 1], linked = !apart && p && Math.abs(p.end - it.start) < 0.0015;
         const lo = linked ? p.start + MIN : p ? p.end : 0, hi = it.end - MIN;
         t = Math.max(lo, Math.min(hi, t)); it.start = t; if (linked) p.end = t;
       } else {
-        const n = L[i + 1], linked = n && Math.abs(n.start - it.end) < 0.0015;
+        const n = L[i + 1], linked = !apart && n && Math.abs(n.start - it.end) < 0.0015;
         const lo = it.start + MIN, hi = linked ? n.end - MIN : n ? n.start : S.dur;
         t = Math.max(lo, Math.min(hi, t)); it.end = t; if (linked) n.start = t;
       }
@@ -279,7 +308,10 @@
       if (S.drag) {
         if (S.drag.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); return; }
         if (S.drag.zone === "rep") { if (Math.abs(x - S.drag.x) > 2) S.drag.moved = true; S.drag.repT = x2t(x); draw(); return; }
-        if (S.drag.edge) { if (!S.drag.moved) push(); S.drag.moved = true; edgeMove(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x)); mark(false); draw(); }
+        if (S.drag.edge) {
+          if (S.drag.apart && !S.drag.sided) { if (Math.abs(x - S.drag.x) < 2) return; S.drag.edge = Object.assign({}, S.drag.edge, side(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x))); S.drag.sided = true; }
+          if (!S.drag.moved) push(); S.drag.moved = true; edgeMove(S.drag.k, S.drag.edge.i, S.drag.edge.e, x2t(x), S.drag.apart); mark(false); draw();
+        }
         else if (Math.abs(x - S.drag.x) > 3) { S.drag.moved = true; S.t0 = S.drag.t0 - (x - S.drag.x) / S.pps; draw(); }
         return;
       }
@@ -288,7 +320,7 @@
     });
     canvas.addEventListener("mousedown", (ev) => {
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, h = hit(x, y);
-      S.drag = Object.assign({ x, t0: S.t0, moved: false }, h);
+      S.drag = Object.assign({ x, t0: S.t0, moved: false, apart: S.apart || ev.altKey }, h);
       if (h.zone === "over") { S.t0 = (x / W()) * S.dur - W() / S.pps / 2; draw(); }
       canvas.focus(); ev.preventDefault();
     });
@@ -330,7 +362,7 @@
     function moveNearest() {
       const L = items(S.active), t = audio.currentTime; let best = null;
       L.forEach((it, i) => ["start", "end"].forEach((e) => { const d = Math.abs(it[e] - t); if (!best || d < best.d) best = { d, i, e }; }));
-      if (!best) return; push(); edgeMove(S.active, best.i, best.e, t); S.sel = { k: S.active, i: best.i }; mark(); paintDetail();
+      if (!best) return; push(); const m = edgeMove(S.active, best.i, best.e, t); S.sel = { k: S.active, i: m.i }; mark(); paintDetail();
     }
     function setEdge(e) { if (!S.sel) return; push(); edgeMove(S.sel.k, S.sel.i, e, audio.currentTime); mark(); paintDetail(); }
     function splitGroup() {

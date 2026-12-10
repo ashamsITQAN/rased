@@ -23,7 +23,7 @@
      mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms.
      Badr al-Turki's al-Anfal: the model often carries a word 0.2 s into the silence after it, so a stop at an ayah's end can
      leave a gap under min_pause; the silence is measured on into the words' edges. */
-  const QUIET_PART = 0.25, QUIET_MIN = 0.1, TOUCH = 0.1, EDGES = "sound at stops, 2";   // EDGES: the rule's name in the file (a new rule, a new name)
+  const QUIET_PART = 0.25, QUIET_MIN = 0.1, TOUCH = 0.1, EDGES = "sound at stops, 3";   // EDGES: the rule's name in the file (a new rule, a new name)
   function silences(levels) {
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
     if (so.length < 100) return null;
@@ -73,6 +73,9 @@
       // 73-74), the quiet is looked for from the middle of the word before to the middle of the word after
       around(a, b, lo, hi) {
         let q = b > a ? this.longest(a, b) : null;
+        // a dip of 10-20 ms in the gap is not silence (as in runs): it hid the quiet just before it (an-Nisa 168-169, Badr: 20 ms
+        // in a gap of 80 ms, and 0.68 s of silence at the ayah's end inside طَرِيقًا; the gap closed, the stop was found)
+        if (q && q[1] - q[0] < 0.03 - 1e-9) q = null;
         if (!q && lo != null && hi != null) q = this.longest(a - (a - lo) / 2, b + (hi - b) / 2);
         if (!q) return null;
         let s0 = Math.round(q[0] * 100), s1 = Math.round(q[1] * 100); const L = Math.max(0, Math.ceil((lo == null ? a : lo) * 100 - 1e-6)), H = Math.min(levels.length, Math.floor((hi == null ? b : hi) * 100 + 1e-6));
@@ -332,6 +335,36 @@
     out.gaps_closed = { to_first: n.a, to_second: n.b, halved: n.both, seconds: r(secs) };
     return cuts(out, sil);
   }
+  /* ayahStop(doc, d, sil): a place to listen to (d, a doubt) at the first word of an ayah, read on in one sentence with the
+     last word of the ayah before, where no going back was found: the silence is the stop at the ayah's end, and the sound
+     before it the end of that last word, held (Ahmad, 10 Dec, an-Nisa 74, 81 and 91, Badr al-Turki: «ضم فيها السكت بين
+     الآيتين مع الكلمة الأولى في الآية التالية»; the sound runs on from the word before with no dip, 0.3 s, then digital
+     silence; the timing head put the next ayah's first word in that held madd, and fits it so on the stretch alone too).
+     The word before ends where the silence begins, the first word begins where it ends, and the sentences are found again
+     (a new one there). Returns the file, or null when d is not such a place. Recorded in ayah_stops, to be heard. */
+  function ayahStop(doc, d, sil) {
+    const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000;
+    const flat = []; out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) flat.push(w); }));
+    flat.sort((x, y) => x.start - y.start);
+    const k = flat.findIndex((w) => w.ayah_number === d.ayah_number && w.word_index === d.word_index && Math.abs(w.start - d.start) < 0.05);
+    if (k <= 0) return null;
+    const X = flat[k], p = flat[k - 1], q = d.quiet;
+    if (X.word_index !== 1 || X.is_repetition || p.is_repetition || p.ayah_number !== X.ayah_number - 1) return null;
+    const last = (out.ayahs.find((a) => a.ayah_number === p.ayah_number).words || []).reduce((m, w) => Math.max(m, w.word_index), 0);
+    if (p.word_index !== last || !(q[0] > X.start && q[1] < X.end && q[0] >= p.end)) return null;
+    // one sentence: no stop between them already
+    if (!(out.breath_groups || []).some((g) => g.start_time <= p.start + 1e-6 && g.end_time >= X.end - 1e-6)) return null;
+    const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+    out.ayah_stops = (out.ayah_stops || []).concat([Object.assign(ref(X), { prev: ref(p), was: [r(p.end), r(X.start)], quiet: [r(q[0]), r(q[1])] })]);
+    p.end = r(q[0]); X.start = r(q[1]);
+    out.ayahs.forEach((a) => { const v = (a.words || []).filter((w) => w.start != null && w.end != null); if (v.length) { a.start = r(Math.min(...v.map((w) => w.start))); a.end = r(Math.max(...v.map((w) => w.end))); } });
+    // the sentences from the words: their copies there take the new times first, so the sentence that held both is found again
+    (out.breath_groups || []).forEach((g) => (g.words || []).forEach((w) => {
+      if (w.ayah_number === p.ayah_number && w.word_index === p.word_index && Math.abs(w.start - p.start) < 1e-6) w.end = p.end;
+      if (w.ayah_number === X.ayah_number && w.word_index === X.word_index && Math.abs(w.end - X.end) < 1e-6) w.start = X.start;
+    }));
+    return regroup(out, sil);
+  }
   /* levels from the waveform's peaks (the min and max of every 5 ms): the loudest of each 10 ms, in dB */
   function levelsOfPeaks(P) {
     const n = Math.floor(P.max.length / 2), out = new Float32Array(n);
@@ -433,6 +466,6 @@
     out.hand_spans = spans.map((x) => x.slice());
     return out;
   }
-  const api = { closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { ayahStop, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
