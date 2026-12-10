@@ -290,6 +290,9 @@ const STAGES = [
   // 2: a place to listen to at an ayah's first word, with no going back, is the stop at the ayah's end (an-Nisa 74, Ahmad)
   // 3: the going back the timing head fits best, without the measure of lengths (al-Anfal 26, Ahmad)
   { key: "auto", v: 3, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
+  // the words at every stop from the sound again, the goings back added by the two stages before too: they began 0.04-0.28 s
+  // after the voice came back (Ahmad, 10 Dec, az-Zumar 71); with no model, so the files already timed take it at once
+  { key: "edges", v: 1, name: "بدايات الإعادات من الصوت" },
   // the time between two words of one sentence given to the word whose letter holds it (Ahmad, 10 Dec: «صاحب الحرف»)
   { key: "gaps", v: 1, name: "سدّ الفجوات بين الكلمات" },
 ];
@@ -300,8 +303,10 @@ function lacking(doc, pauseMs) {   // the index of the first stage the file lack
   if (pauseMs != null && Math.abs((doc.min_pause || 0.3) - pauseMs / 1000) > 1e-9 && (i < 0 || i > 1)) i = 1;
   return i;
 }
-// edited by hand before the places were recorded (hand_spans): which places is not known, so the whole file is the reviewer's
-const byHand = (doc) => /manual/.test(doc.method || "") && !Array.isArray(doc.hand_spans);
+// edited by hand before the places were recorded (hand_spans): which places is not known, so the whole file is the reviewer's.
+// A file that records its stages came after them (5edcc4c), so an edit by hand would have recorded its places: its "+manual"
+// came from a going back added by autoRepeats (until 10 Dec; 41 of Badr's files, none edited, were never finished so)
+const byHand = (doc) => /manual/.test(doc.method || "") && !Array.isArray(doc.hand_spans) && !doc.stages;
 const stageNames = (i) => STAGES.slice(i).map((x) => x.name).join("، ");
 /* finishStages: the stages from index from (1 or more) on, each recorded in doc.stages once it is done; one that cannot be
    done (no connection for the model) stops there with its error, and the file keeps what it had. */
@@ -309,11 +314,12 @@ async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
   let d = doc; const mark = (k) => { d.stages = Object.assign({ words: 1 }, d.stages || {}, { [k]: STAGES.find((x) => x.key === k).v }); };
   if (from <= 1) {   // the shortest pause is the one set now; with a new one the words' edges at the stops are measured again
     const mp = pauseMs / 1000, same = Math.abs((d.min_pause || 0.3) - mp) < 1e-9;
-    d = Munajjam.regroup(same ? d : Object.assign({}, d, { min_pause: mp, word_edges: undefined }), sil); mark("sentences");
+    d = Munajjam.regroup(same ? d : Object.assign({}, d, { min_pause: mp }), sil); mark("sentences");
   }
   if (from <= 2) { if ((d.breath_groups || []).some((g) => g.is_repetition)) { await ready(); d = await recheckBacks(d, await getFile(), sil, audio, onStep); } mark("recheck"); }
   if (from <= 3) { if ((d.doubts || []).length) { await ready(); d = await autoRepeats(d, await getFile(), sil, audio, onStep); } mark("auto"); }
-  if (from <= 4) { d = Munajjam.closeGaps(d, sil, doc.hand_spans); mark("gaps"); }
+  if (from <= 4) { d = Munajjam.regroup(d, sil); mark("edges"); }
+  if (from <= 5) { d = Munajjam.closeGaps(d, sil, doc.hand_spans); mark("gaps"); }
   // the places the reviewer changed by hand stay as the reviewer left them
   if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
   return d;

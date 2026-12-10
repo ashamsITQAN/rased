@@ -72,6 +72,14 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const w5 = d5.ayahs[1].words.map((w) => (w.is_repetition ? "R" : "") + w.start + "-" + w.end).join(" "), g5 = d5.breath_groups.filter((g) => g.is_repetition).map((g) => g.start_time).join(",");
   const g6 = mj.regroup(d5, mj.silences(lv4)).breath_groups.filter((g) => g.is_repetition).map((g) => g.start_time).join(",");
   if (w5 !== "8.2-8.8 R9.2-9.5" || g5 !== "9.2" || g6 !== "9.2" || (d5.doubts || []).length) fails.push("munajjam going back added: " + JSON.stringify([w5, g5, g6, d5.doubts]));
+  // the timing head on the stretch began it after the voice came back (az-Zumar 71, Ahmad: 0.04-0.28 s late in Badr's
+  // Ghafir): it begins where the sound does, by the tool and in the review screen; a second pass moves nothing; a going back
+  // the tool added leaves the file the tool's
+  const sl4 = mj.silences(lv4), xa = { ayah_number: 2, word_index: 1, start: x5.start }, sa = [{ ayah_number: 2, word_index: 1, word: x5.word }];
+  const dL = mj.addRepeat(d4, xa, sa, [[9.35, 9.5]], 8.8, sl4, { by: "auto" }), rL = (d) => d.ayahs[1].words.find((w) => w.is_repetition).start;
+  const dLL = mj.regroup(dL, sl4), hL = mj.repeatWords(d4, xa, sa, [[9.35, 9.5]], 8.8, { sil: sl4 }), nL = mj.repeatWords(d4, xa, sa, [[9.35, 9.5]], 8.8);
+  if (rL(dL) !== 9.2 || dL.breath_groups.find((g) => g.is_repetition).start_time !== 9.2 || JSON.stringify(dLL.ayahs) !== JSON.stringify(dL.ayahs) || rL(hL) !== 9.2 || rL(nL) !== 9.35 || /manual/.test(dL.method || "") || !/manual/.test(hL.method))
+    fails.push("munajjam going back begins where the sound comes back: " + JSON.stringify([rL(dL), rL(dLL), rL(hL), rL(nL), dL.method, hL.method]));
   // the model caught the going back late (at-Tawba 94): words 1 2, a stop inside word 2 (5.0-5.4), word 1 read again not
   // timed, word 2 read again caught at 7.0. Adding word 1 again from 5.4 makes one going back from there, not two
   const lv7 = Float32Array.from(lv); for (let i = 500; i < 540; i++) lv7[i] = -60; for (let i = 600; i < 650; i++) lv7[i] = -10;

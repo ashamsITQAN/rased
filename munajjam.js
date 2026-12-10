@@ -23,7 +23,7 @@
      mark), none had 10 ms of quiet; every stop (an ayah's end, a stop mark, Munajjam's corrected file) had at least 160 ms.
      Badr al-Turki's al-Anfal: the model often carries a word 0.2 s into the silence after it, so a stop at an ayah's end can
      leave a gap under min_pause; the silence is measured on into the words' edges. */
-  const QUIET_PART = 0.25, QUIET_MIN = 0.1, TOUCH = 0.1, EDGES = "sound at stops, 3";   // EDGES: the rule's name in the file (a new rule, a new name)
+  const QUIET_PART = 0.25, QUIET_MIN = 0.1, TOUCH = 0.1, EDGES = "sound at stops, 4";   // EDGES: the rule's name in the file (a new rule, a new name)
   function silences(levels) {
     const so = Array.from(levels).filter((v) => v > -90).sort((a, b) => a - b);
     if (so.length < 100) return null;
@@ -222,6 +222,15 @@
     });
     if (gone) { (out.breath_groups || []).forEach((g) => { if (g.words && g.words[0] && g.words[0].is_repetition && fixedWord(out.surah_number, g.words[0].ayah_number, g.words[0].word_index)) g.is_repetition = false; }); out.fixed_repeats_dropped = (out.fixed_repeats_dropped || 0) + gone; }
   }
+  /* fitStop(p, w, sil, minPause): at a stop between the words p and w, p ends where its sound ends and w begins where the
+     sound comes back (a silence shorter than min_pause under a breath, al-Mulk 2:8: the edges stay, so a second pass finds
+     the same stop). Returns whether they moved to the sound. */
+  function fitStop(p, w, sil, minPause) {
+    const r = (x) => Math.round(x * 1000) / 1000, q = sil.edges(p.end, w.start, p.start, w.end);
+    if (!q || q.soft || q[1] - q[0] < minPause - 1e-9) return false;
+    p.end = r(Math.max(p.start + 0.02, q[0])); w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
+    return true;
+  }
   function regroup(doc, sil) {
     const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000, minPause = out.min_pause || 0.3;
     dropFixed(out);
@@ -249,13 +258,14 @@
       return st;
     };
     let stops = findStops();
-    if (sil && doc.word_edges !== EDGES) {   // once only: a file whose edges came from the sound by this rule keeps them
+    /* every time, every stop: the words a going back adds after the sentences are made (recheckBacks, autoRepeats: the
+       timing head on that stretch alone) began 0.04-0.28 s after the voice came back (Ahmad, 10 Dec, az-Zumar 71: «يضع موضع
+       بدء الكلام عند بدء الإعادة بعد بدء الصوت بجزء من الثانية»; Badr's Ghafir, all 13). Until then the edges were fitted
+       once only, before those stages. A stop already fitted is found the same, so a second pass moves nothing. */
+    if (sil) {
       for (let i = 1; i < all.length; i++) {
         const p = all[i - 1], w = all[i];
-        if (!stops.has(w)) continue;
-        // (a silence shorter than min_pause under a breath, al-Mulk 2:8: the edges stay, so a second pass finds the same stop)
-        const q = sil.edges(p.end, w.start, p.start, w.end); if (!q || q.soft || q[1] - q[0] < minPause - 1e-9) continue;
-        p.end = r(Math.max(p.start + 0.02, q[0])); w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
+        if (stops.has(w)) fitStop(p, w, sil, minPause);
       }
       // the first word begins, and the last ends, with their sound too (the silence before and after the recitation)
       const f = all[0], l = all[all.length - 1], dur = out.audio_duration;
@@ -389,11 +399,14 @@
     if (!e) throw new Error("لم أجد الكلمة في الملف");
     if (seq.length !== times.length || times.some((t) => !t)) throw new Error("لم تُحسب أزمنة كل الكلمات المعادة");
     e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
-    seq.forEach((w, j) => {
-      const B = ayah(w.ayah_number); if (!B) return;
-      B.words.push({ word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true });
-      B.words.sort((p, q) => p.start - q.start);
+    const added = seq.map((w, j) => {
+      const B = ayah(w.ayah_number); if (!B) return null;
+      const n = { word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true };
+      B.words.push(n); B.words.sort((p, q) => p.start - q.start); return n;
     });
+    // the going back begins where the voice comes back after the stop, as at every stop (regroup); the review screen keeps
+    // its own sentences, so it is done here (opt.sil)
+    if (opt.sil && added[0]) fitStop(e, added[0], opt.sil, out.min_pause || 0.3);
     if (opt.next && opt.next.to) {
       const N = ayah(opt.next.ayah_number), n = N && N.words.find((w) => w.word_index === opt.next.word_index && Math.abs(w.start - opt.next.start) < 0.05);
       if (n) n.start = r(Math.min(n.end - 0.02, Math.max(opt.next.to[0], times[times.length - 1][1])));
@@ -403,8 +416,9 @@
     const lastEnd = times[times.length - 1][1];
     (out.breath_groups || []).forEach((g) => { const f = g.words && g.words[0]; if (g.is_repetition && f && f.start >= lastEnd - 0.05 && f.start - lastEnd < 0.3) { g.is_repetition = false; g.joined_to_going_back = true; } });
     out.doubts = (out.doubts || []).filter((d) => !(d.ayah_number === x.ayah_number && d.word_index === x.word_index && Math.abs(d.start - x.start) < 0.05));
-    out.repeats_added = (out.repeats_added || []).concat([{ by: opt.by || "hand", at: r(times[0][0]), restart: { ayah_number: seq[0].ayah_number, word_index: seq[0].word_index, word: seq[0].word }, words: seq.length, inside: { ayah_number: x.ayah_number, word_index: x.word_index, word: e.word } }]);
-    out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
+    out.repeats_added = (out.repeats_added || []).concat([{ by: opt.by || "hand", at: added[0] ? added[0].start : r(times[0][0]), restart: { ayah_number: seq[0].ayah_number, word_index: seq[0].word_index, word: seq[0].word }, words: seq.length, inside: { ayah_number: x.ayah_number, word_index: x.word_index, word: e.word } }]);
+    // by the tool itself (autoRepeats) the file is still the tool's: "+manual" is for a reviewer's hand
+    if (opt.by !== "auto") out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
     return out;
   }
   /* Words never read again (Ahmad, 10 Dec: «الاستعاذة والبسملة والحروف في أوائل السور ليس فيها تكرار»): the basmala's, and
@@ -466,6 +480,6 @@
     out.hand_spans = spans.map((x) => x.slice());
     return out;
   }
-  const api = { ayahStop, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { fitStop, ayahStop, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
