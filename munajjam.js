@@ -33,6 +33,8 @@
     const runs = (A, B, lim) => { const out = []; let x = -1; for (let i = A; i <= B; i++) { const q = i < B && levels[i] < lim; if (q && x < 0) x = i; if (!q && x >= 0) { if (i - x >= 3) out.push([x, i]); x = -1; } } return out; };
     return {
       floor, speech, line, edge,
+      // the quiet stretches between a and b seconds, each [start, end] in seconds, min seconds or longer
+      quiet(a, b, min) { return runs(Math.max(0, Math.floor(a * 100)), Math.min(levels.length, Math.ceil(b * 100)), line).filter(([x, y]) => (y - x) / 100 >= min - 1e-9).map(([x, y]) => [x / 100, y / 100]); },
       // at a stop between a and b: [where the sound before it ends, where the sound after it begins], the soft rise and fall
       // of the voice counted as sound (an-Nisa, Badr al-Turki: the start of يَا أَيُّهَا found so fell on Ahmad's own marks, 0-20 ms)
       edges(a, b, lo, hi) {
@@ -200,8 +202,25 @@
 
   /* regroup(doc, sil): the sentences and the cuts of a timing file again, from where its sound goes quiet, its word and ayah
      times kept as they are (edits by hand too). A sentence that began where the reading went back still begins there. */
+  /* dropFixed(doc): words read again that are never read again (fixedWord: the basmala, the opening letters), timed so by
+     the model before this rule (al-Baqara 1, a going back inside الم): taken away, and their time given to the word before
+     them, which held the sound (in place) */
+  function dropFixed(out) {
+    const all = []; if (out.basmala && out.basmala.words) out.basmala.words.forEach((w) => all.push([w, out.basmala.words, 0]));
+    out.ayahs.forEach((a) => (a.words || []).forEach((w) => all.push([w, a.words, a.ayah_number])));
+    const ok = all.filter(([w]) => w.start != null && w.end != null).sort((x, y) => x[0].start - y[0].start);
+    let gone = 0;
+    ok.forEach(([w, list, ay], k) => {
+      if (!w.is_repetition || !fixedWord(out.surah_number, w.ayah_number == null ? ay : w.ayah_number, w.word_index)) return;
+      let p = k - 1; while (p >= 0 && ok[p][0].gone) p -= 1;
+      if (p >= 0) ok[p][0].end = Math.max(ok[p][0].end, w.end);
+      w.gone = true; list.splice(list.indexOf(w), 1); gone += 1;
+    });
+    if (gone) { (out.breath_groups || []).forEach((g) => { if (g.words && g.words[0] && g.words[0].is_repetition && fixedWord(out.surah_number, g.words[0].ayah_number, g.words[0].word_index)) g.is_repetition = false; }); out.fixed_repeats_dropped = (out.fixed_repeats_dropped || 0) + gone; }
+  }
   function regroup(doc, sil) {
     const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000, minPause = out.min_pause || 0.3;
+    dropFixed(out);
     const flat = []; out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) flat.push(w); }));
     flat.sort((x, y) => x.start - y.start);
     const back = new Set();
@@ -260,7 +279,8 @@
     // recitation has none: the reciter stopped and began again, and the model gave the going back to that word
     // (at-Tawba 4:13 and 37:19, Badr al-Turki). The timings there are not trusted; nothing is moved.
     const dq = Math.min(minPause, 0.3);   // (a long min_pause, at-Tawba timed at 1 s, does not hide them)
-    if (sil) out.doubts = all.map((w) => [w, sil.longest(w.start, w.end)])
+    const basW = new Set((out.basmala && out.basmala.words) || []);
+    if (sil) out.doubts = all.filter((w) => !basW.has(w) && !fixedWord(out.surah_number, w.ayah_number, w.word_index)).map((w) => [w, sil.longest(w.start, w.end)])
       .filter(([w, q]) => q && q[1] - q[0] >= dq - 1e-9 && q[0] - w.start >= 0.25 && w.end - q[1] >= 0.25)
       .map(([w, q]) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end, quiet: [r(q[0]), r(q[1])] }));
     return cuts(out, sil);
@@ -307,6 +327,10 @@
     out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
     return out;
   }
-  const api = { build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  /* Words never read again (Ahmad, 10 Dec: «الاستعاذة والبسملة والحروف في أوائل السور ليس فيها تكرار»): the basmala's, and
+     the opening letters, the first word of these ayat. A going back into them is never timed, listed or added. */
+  const LETTERS = new Set(["2:1", "3:1", "7:1", "10:1", "11:1", "12:1", "13:1", "14:1", "15:1", "19:1", "20:1", "26:1", "27:1", "28:1", "29:1", "30:1", "31:1", "32:1", "36:1", "38:1", "40:1", "41:1", "42:1", "42:2", "43:1", "44:1", "45:1", "46:1", "50:1", "68:1"]);
+  const fixedWord = (surah, ayah, index) => ayah === 0 || (index === 1 && LETTERS.has(surah + ":" + ayah));
+  const api = { fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

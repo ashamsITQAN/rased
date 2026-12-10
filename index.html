@@ -234,6 +234,11 @@ async function plan(surah, basmala) {   // the expected units of the surah, ayah
 async function timeFile(file, surah, o, onStep, reopen) {
   await ready();
   const audio = await TazminAudio.openAudio(file, reopen), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
+  // never gone back to: the basmala and the opening letters (a blank before such a word)
+  const fixed = new Uint8Array(st.length); for (let s = 0; s + 1 < st.length; s++) if (st[s] < 0 && st[s + 1] >= 0) { const x = words[pw[st[s + 1]]]; if (Munajjam.fixedWord(surah, x.ayah, x.index)) fixed[s] = 1; }
+  // a going back begins only where the reader stopped (Ahmad, 10 Dec: «التكرار عادة يكون بين جملتين وبينهما سكت»): inside a
+  // quiet as long as the places to listen to ask (the shortest pause, at most 0.3 s), or within 0.1 s after it
+  const dq = Math.min(o.pauseMs / 1000, 0.3);
   const visits = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
   const levels = []; for (let i = 0; i < begin / 160; i++) levels.push(-120);   // the loudest sample of every 10 ms, in dB: where the reader is quiet
   const takes = Math.max(1, Math.ceil((audio.length - begin) / HOP / TAKE_FRAMES));
@@ -256,7 +261,13 @@ async function timeFile(file, surah, o, onStep, reopen) {
     for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
     const heads = await session.finish(), h = heads.get("timing_log_probs");
     onStep("المقطع " + AR(k) + ": حساب الأزمنة…", Math.min(1, begin / audio.length));
-    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back });
+    let backAt = null;
+    if (o.back && o.stopsOnly !== false) {
+      const sil = Munajjam.silences(levels), t0 = begin / RATE; backAt = new Uint8Array(h.frames);
+      if (sil) sil.quiet(t0, t0 + seg.length / RATE, dq).forEach(([a, b]) => { for (let f = Math.max(0, Math.floor((a - t0) * 50)); f < Math.min(h.frames, Math.ceil((b + 0.1 - t0) * 50)); f++) backAt[f] = 1; });
+      else backAt = null;
+    }
+    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt });
     const off = begin / HOP; r.visits.forEach(([s, a, b]) => visits.push([s, off + a, off + b]));
     // the ayat this take recited, as this page aligned them (the SDK then does not search for them itself)
     const ay = r.visits.filter((v) => st[v[0]] >= 0).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
@@ -390,7 +401,9 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
   const xi = flat.findIndex((w) => w.ayah_number === X.ayah_number && w.word_index === X.word_index && Math.abs(w.start - X.start) < 0.05);
   if (xi < 0) return null;
-  const x = flat[xi], nx = flat[xi + 1], before = flat.slice(0, xi).filter((w) => !w.is_repetition).slice(-15).concat([x]);
+  const x = flat[xi], nx = flat[xi + 1], fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
+  if (fx(x)) return null;
+  const before = flat.slice(0, xi).filter((w) => !w.is_repetition && !fx(w)).slice(-15).concat([x]);
   let e = before.length - 1, t1 = x.end, follow = null;
   if (nx && nx.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
   else if (nx) { follow = nx; t1 = nx.end; }
@@ -407,7 +420,8 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   let bS = -1, bL = -1; js.forEach((_, k) => { if (!ok(k)) return; if (bS < 0 || res[k].score > res[bS].score) bS = k; if (bL < 0 || Math.abs(len[k] - stretch) < Math.abs(len[bL] - stretch)) bL = k; });
   if (bS < 0) return null;
   const tm = res[bS].times, n = seqs[bS].length;
-  return { seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0] };
+  const all = js.map((j, k) => ({ word: before[j].word, n: seqs[k].length, score: Math.round(res[k].score), len: +len[k].toFixed(2), aligned: ok(k) ? +(res[k].times[seqs[k].length - 1][1] - t0).toFixed(2) : null }));
+  return { all, stretch: +stretch.toFixed(2), seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0] };
 }
 /* autoRepeats: each place to listen to where both measures pick the same word is added as a going back (by "auto"); the
    others stay places to listen to. */

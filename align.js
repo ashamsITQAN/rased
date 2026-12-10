@@ -28,7 +28,9 @@
   }
 
   /* take(head, P, st, o): one take. head { frames, classes, values } is timing_log_probs; o.start the state the take starts
-     in (0 for the first); o.last whether this is the last take; o.width the beam; o.back how many words back the path may go.
+     in (0 for the first); o.last whether this is the last take; o.width the beam; o.back how many words back the path may go;
+     o.fixed (optional) a flag per state: a blank flagged is never gone back to (the word after it is never read again);
+     o.backAt (optional) a flag per frame of the take: a going back is taken only at a frame flagged (where the reader stopped).
      Returns { end (the state it ended in), score, visits: [[state, firstFrame, lastFrame + 1], ...] in time order }. A state can
      have more than one visit when the reading went back over it. */
   function take(head, P, st, o) {
@@ -56,7 +58,7 @@
         const s = lo + k; let v = dp[k], b = 0;   // staying comes before moving, moving before jumping, jumping before going back
         if (k > 0 && dp[k - 1] > v) { v = dp[k - 1]; b = 1; }
         if (k > 1 && st[s] >= 0 && st[s - 1] < 0 && dp[k - 2] > v) { v = dp[k - 2]; b = 2; }
-        if (K && st[s] < 0) { const top = Math.min(reach[s], lo + W - 1); for (let a = s + 1; a <= top; a++) if (st[a] < 0 && dp[a - lo] > v) { v = dp[a - lo]; b = s - a; } }
+        if (K && st[s] < 0 && !(o.fixed && o.fixed[s]) && (!o.backAt || o.backAt[t])) { const top = Math.min(reach[s], lo + W - 1); for (let a = s + 1; a <= top; a++) if (st[a] < 0 && dp[a - lo] > v) { v = dp[a - lo]; b = s - a; } }
         nx[k] = v === NEG ? NEG : v + em(t, s); back[t * W + k] = b;
       }
       const x = dp; dp = nx; nx = x;

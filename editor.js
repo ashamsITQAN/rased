@@ -361,7 +361,9 @@
       if (!(t0 > X.start + 0.1 && t0 < X.end - 0.1)) { rpBox.append(el("p", {}, "ضع المؤشر داخل «" + X.label + "» حيث بدأ القارئ يعيد (بعد السكتة)، ثم اضغط «↺ أضف إعادة»."), close()); return; }
       if (!o.repeat) { rpBox.append(el("p", {}, "حساب الإعادة يحتاج النموذج، وهو غير متاح هنا."), close()); return; }
       // the words read before it, in order: the reading may have gone back to any of the last 15, or to this word itself
-      const before = W_.filter((w) => !w.rep && w.start < X.start).slice(-15).concat([X]);
+      const fx = (w) => Munajjam.fixedWord(S.doc.surah_number, w.ayah, w.index);
+      if (fx(X)) { rpBox.append(el("p", {}, "«" + X.label + "» من البسملة أو الحروف في أول السورة، وهذه لا إعادة فيها."), close()); return; }
+      const before = W_.filter((w) => !w.rep && !fx(w) && w.start < X.start).slice(-15).concat([X]);
       const row = el("div", { class: "ed-rp-words" });
       row.append(el("button", { class: "main", title: "يختار البرنامج كلمة الرجوع من الصوت", onclick: () => repeatDo(X, null, t0) }, "✦ اختر آليًا"));
       before.forEach((w) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة", () => repeatDo(X, w, t0))));
