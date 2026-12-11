@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>راصد — تزمين التلاوات</title>
 <script src="quranlab-key.js"></script>
-<script src="align.js?v=8"></script>
+<script src="align.js?v=9"></script>
 <script src="audio.js?v=7"></script>
 <script src="munajjam.js?v=8"></script>
-<script src="editor.js?v=9"></script>
+<script src="editor.js?v=10"></script>
 <script src="review.js?v=8"></script>
 <script src="mp3header.js?v=7"></script>
 <style>
@@ -326,6 +326,10 @@ const STAGES = [
   // 2: the word read whole and then again, after the silence inside it, is a going back (heardTwice: Badr al-Turki's
   // al-An'am 6, 99, 130, Ahmad); the places version 1 left are heard again
   { key: "heard", v: 2, name: "السماع الأخير للسكتات داخل الكلمات" },
+  // the words around every place the timing cut the audio into takes, aligned again on their own: until 11 Dec a take could
+  // not go back past where it began, so a going back just after a cut was squeezed (al-Husary's teaching mushaf, al-Baqara
+  // 168-170, Ahmad: «لخبطة كبيرة»). A file timed since (take_window "behind") has none of it
+  { key: "cuts", v: 1, name: "مراجعة حدود المقاطع" },
 ];
 const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
 function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
@@ -356,6 +360,7 @@ async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
     if (from > 3) delete d.no_going_back;   // left by an earlier version: heard again
     d = await autoRepeats(d, getFile, sil, audio, onStep); mark("heard");
   }
+  if (from <= 8) { d = await mendCuts(d, getFile, sil, audio, onStep); mark("cuts"); }
   // the places the reviewer changed by hand stay as the reviewer left them
   if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
   return d;
@@ -371,7 +376,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   // a going back begins only where the reader stopped (Ahmad, 10 Dec: «التكرار عادة يكون بين جملتين وبينهما سكت»): inside a
   // quiet as long as the places to listen to ask (the shortest pause, at most 0.3 s), or within 0.1 s after it
   const dq = Math.min(o.pauseMs / 1000, 0.3);
-  const visits = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
+  const visits = [], cutsAt = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
   const levels = []; for (let i = 0; i < begin / 160; i++) levels.push(-120);   // the loudest sample of every 10 ms, in dB: where the reader is quiet
   const takes = Math.max(1, Math.ceil((audio.length - begin) / HOP / TAKE_FRAMES));
   while (begin < audio.length) {
@@ -406,6 +411,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
     const ay = r.visits.filter((v) => st[v[0]] >= 0).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
     if (ay.length) try { session.reportRecited(surah, Math.min(...ay), Math.max(...ay)); } catch (e) { console.warn("[tazmin] reportRecited", e); }
     state = r.end; begin += seg.length; if (last) break;
+    cutsAt.push(Math.round((begin / RATE) * 1000) / 1000);
   }
   const sp = Tazmin.spoken(visits, st, pw), ms = (f) => f * FRAME_MS;
   const spoken = sp.words.map((w) => Object.assign({}, words[w.word], { start: ms(w.start), end: ms(w.end), back: w.back }));
@@ -414,6 +420,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   const sha = await TazminAudio.sha256(file, null, reopen);
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
   doc.stages = { words: STAGES[0].v, sentences: STAGES[1].v };
+  doc.take_cuts = cutsAt; doc.take_window = "behind";   // where the takes were cut; each later take could go back past its start (align.js)
   doc = await finishStages(doc, 2, async () => file, audio, Munajjam.silences(levels), o.pauseMs, (t) => onStep(t, 1));
   if (o.review) await TazminReview.review({ doc, audio, model, client, surah, withModel, engineUrl: new URL("engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
   return doc;
@@ -811,6 +818,86 @@ async function missedBacks(doc, file, sil, audio, onStep) {
     } catch (e) { console.warn("[tazmin] missedBacks", t, e); }
   }
   return added ? Munajjam.regroup(doc, sil) : doc;
+}
+/* takeCuts(audio, fromS): where timeFile cut the audio into takes, in seconds, by its own rule (the quietest 100 ms within
+   30 s of every 5 minutes), for a file timed before it kept them (take_cuts). */
+async function takeCuts(audio, fromS) {
+  const out = []; let begin = Math.round(((fromS || 0) * RATE) / HOP) * HOP;
+  while (audio.length - begin > (TAKE_FRAMES + SEARCH) * HOP) {
+    const win = await audio.read(begin + (TAKE_FRAMES - SEARCH) * HOP, 2 * SEARCH * HOP); let best = TAKE_FRAMES, bv = Infinity;
+    const E = []; for (let f = 0; f < 2 * SEARCH; f++) { let x = 0; for (let i = f * HOP; i < (f + 1) * HOP; i++) x += win[i] * win[i]; E.push(x); }
+    for (let j = 0; j + 5 <= E.length; j++) { const v = E[j] + E[j + 1] + E[j + 2] + E[j + 3] + E[j + 4]; if (v < bv) { bv = v; best = TAKE_FRAMES - SEARCH + j + 2; } }
+    begin += best * HOP; out.push(Math.round((begin / RATE) * 1000) / 1000);
+  }
+  return out;
+}
+/* mendCuts: the words around each cut between takes, aligned again with the cut out of the way. Until 11 Dec a take began
+   with nothing behind the blank it went on from (align.js), so a reader who went back just after a cut could not be followed:
+   the timing ran on through the words, squeezed (al-Husary's teaching mushaf, al-Baqara 168: the cut at 6909.5 s, the going
+   back to كُلُوا after it; 36 words in 15 s, then a going back that was not there, Ahmad, 11 Dec: «لخبطة كبيرة»). From the
+   start of the sentence the cut is in (a sentence read the first time), to the end of the sentence after it, the words read
+   the first time there are aligned again on that stretch alone, going back allowed at its stops as in the timing. Where the
+   new reading ends in the same words as the old (the whole last sentence alike), the old was right from there on, and the
+   stretch takes the new reading; where it does not, the stretch takes one more sentence (up to the next cut). A stretch the
+   reviewer changed by hand is left. Measured: see docs/HANDOFF.md. */
+async function mendCuts(doc, getFile, sil, audio, onStep) {
+  if (!sil || doc.take_window === "behind") return doc;
+  await ready();
+  const file = await getFile(), cuts = doc.take_cuts || await takeCuts(audio, 0);
+  const dq = Math.min(doc.min_pause || 0.3, 0.3), key = doc.surah_number + ":" + !!doc.basmala;
+  if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
+  const pl = await planCache.get(key);
+  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
+  const sig = (ws) => ws.map((w) => w.ayah_number + ":" + w.word_index + (w.is_repetition ? "R" : ""));
+  const mended = [];
+  for (const [ci, c] of cuts.entries()) {
+    if (onStep) onStep("حدود المقاطع: " + AR(ci + 1) + " من " + AR(cuts.length) + "…");
+    try {
+      const gs = (doc.breath_groups || []).slice().sort((x, y) => x.start_time - y.start_time);
+      let g0 = -1; gs.forEach((g, i) => { if (g.start_time <= c) g0 = i; }); while (g0 > 0 && gs[g0].is_repetition) g0 -= 1;
+      if (g0 < 0) continue;
+      const s0 = gs[g0].start_time, next = cuts[ci + 1] != null ? cuts[ci + 1] : Infinity;
+      for (let g1 = gs.findIndex((g) => g.end_time > c); g1 >= 0 && g1 < gs.length && gs[g1].end_time < next; g1++) {
+        const s1 = gs[g1].end_time;
+        if ((doc.hand_spans || []).some(([x, y]) => s1 > x && s0 < y)) break;   // a place changed by hand
+        const flat = flatOf(doc), old = flat.filter((w) => w.start >= s0 - 0.02 && w.start < s1);
+        const firsts = old.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
+        if (!firsts.length || firsts.some((w) => w.ayah_number <= 0)) break;
+        // the words from the first one of the stretch on, 40 past the furthest the old timing has in it: the new reading goes
+        // as far as the sound does, and where it is at the stretch's end is compared with where the old one is
+        const w0 = pl.words.findIndex((x) => x.ayah === firsts[0].ayah_number && x.index === firsts[0].word_index);
+        const wl = pl.words.findIndex((x) => x.ayah === firsts[firsts.length - 1].ayah_number && x.index === firsts[firsts.length - 1].word_index);
+        if (w0 < 0 || wl < w0) break;
+        const idx = []; pl.pw.forEach((wi, i) => { if (wi >= w0 && wi <= wl + 40) idx.push(i); });
+        const P = idx.map((i) => pl.P[i]), pw = idx.map((i) => pl.pw[i]), { st } = Tazmin.states(P, pw);
+        const fixed = new Uint8Array(st.length); for (let x = 0; x + 1 < st.length; x++) if (st[x] < 0 && st[x + 1] >= 0) { const w = pl.words[pw[st[x + 1]]]; if (Munajjam.fixedWord(doc.surah_number, w.ayah, w.index)) fixed[x] = 1; }
+        const a = Math.round(s0 * RATE), seg = await audio.read(a, Math.max(1, Math.round(s1 * RATE) - a));
+        const h = (await withModel(() => { const ses = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+          for (let i = 0; i < seg.length; i += RATE * 10) ses.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
+          return ses.finish(); })).get("timing_log_probs");
+        const backAt = new Uint8Array(h.frames);
+        sil.quiet(s0, s1, dq).forEach(([x, y]) => { for (let f = Math.max(0, Math.floor((x - s0) * 50)); f < Math.min(h.frames, Math.ceil((y + 0.1 - s0) * 50)); f++) backAt[f] = 1; });
+        const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: 0, last: false, width: WIDTH, back: opts().back || 15, fixed, backAt });
+        const at = (f) => Math.min(s1, s0 + (f * FRAME_MS) / 1000), seen = new Set();
+        const words = Tazmin.spoken(r.visits, st, pw).words.map((w) => { const x = pl.words[w.word], k = x.ayah + ":" + x.index, rep = seen.has(k); seen.add(k);
+          return { ayah_number: x.ayah, word_index: x.index, word: (old.find((f) => f.ayah_number === x.ayah && f.word_index === x.index) || {}).word || x.text, start: at(w.start), end: at(w.end), is_repetition: rep }; });
+        // in step: the new reading ends on the word the old one ends the stretch on, and reads the same words the first time
+        const oL = old[old.length - 1], nL = words[words.length - 1];
+        if (!nL || nL.ayah_number !== oL.ayah_number || nL.word_index !== oL.word_index) continue;   // not yet: one more sentence
+        if (sig(old).join() !== sig(words).join()) {
+          const nd = Munajjam.replaceStretch(doc, s0, s1, words);
+          if (!nd) continue;
+          doc = nd; mended.push({ cut: c, from: s0, to: s1, ayahs: [firsts[0].ayah_number, nL.ayah_number], before: old.length, after: words.length });
+        }
+        break;
+      }
+    } catch (e) { console.warn("[tazmin] mendCuts", c, e); }
+  }
+  doc.take_cuts = cuts;
+  if (!mended.length) return doc;
+  doc = Munajjam.regroup(doc, sil);
+  doc.cuts_mended = (doc.cuts_mended || []).concat(mended);
+  return doc;
 }
 /* istiadhaIn(doc, file): whether a file timed before the isti'adha had its place (words 2) begins with it. Timed so, the
    isti'adha took the basmala's place (Badr al-Turki: the basmala 0.1-4.5 s, the first ayah squeezed after it), and a

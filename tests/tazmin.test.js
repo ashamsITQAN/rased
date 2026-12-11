@@ -202,6 +202,14 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   if (words(headOf([0, 4, 4, 0])) !== "1") fails.push("align entries: without the first words the path did not begin after them: " + words(headOf([0, 4, 4, 0])));
   if (words(headOf([0, 2, 3, 0, 4, 0])) !== "0,1") fails.push("align entries: with the first words read they were skipped: " + words(headOf([0, 2, 3, 0, 4, 0])));
 }
+// a later take goes back past the blank it begins from (al-Husary's teaching mushaf, al-Baqara 168: a cut just before a
+// going back, the words after it squeezed, Ahmad, 11 Dec)
+{
+  const P = [2, 3, 4], pw = [0, 1, 2], { st, unitState } = tz.states(P, pw), C = 5, from = unitState[1] + 1;   // the blank after word 1
+  const h = (() => { const seq = [0, 3, 3, 0, 4, 4, 0], v = new Float32Array(seq.length * C).fill(-20); seq.forEach((c, t) => { v[t * C + c] = 0; }); return { frames: seq.length, classes: C, values: v }; })();
+  const got = tz.spoken(tz.take(h, P, st, { start: from, last: true, width: 1e9, back: 2 }).visits, st, pw).words.map((w) => w.word + (w.back ? "↺" : "")).join(",");
+  if (got !== "1↺,2") fails.push("align: a later take could not go back past its start: " + got);
+}
 // the reciter from the mushaf's folder (Ahmad, 11 Dec), the folders of the drive he times from
 {
   const mj = require("../munajjam.js"), R = {

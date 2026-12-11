@@ -109,8 +109,17 @@
           seek(Math.max(0, x.quiet[0] - 2)); audio.play();
         }) }, el("span", { class: "n" }, "⏹ آية " + AR(x.ayah_number)), el("span", { class: "tx" }, "«" + x.prev.word + "» ⏹ «" + x.word + "» — سكتة " + AR((x.quiet[1] - x.quiet[0]).toFixed(2)).replace(".", "٫") + " ث"), el("span", { class: "t" }, clock(x.quiet[0])))));
       }
+      // the stretches timed again at a cut between takes (index.html mendCuts): to hear
+      const CM = S.doc.cuts_mended || [];
+      if (CM.length) {
+        const fc = sec("✂ مواضع أُعيد تزمينها عند حدود المقاطع", CM.length);
+        fc.append(el("p", { class: "hint" }, "يُقسَم الصوت عند التزمين مقاطع من نحو خمس دقائق. وكان القارئ إذا رجع بعد حدّ المقطع مباشرة لم يتبعه التزمين، فتتكدس الكلمات في ثوانٍ ثم تظهر إعادة ليست في مكانها. هذه المواضع زُمّنت من جديد وحدها. استمع إليها."));
+        CM.forEach((x) => fc.append(el("button", { class: "ed-ay", onclick: go(() => { seek(Math.max(0, x.from)); audio.play(); }) },
+          el("span", { class: "n" }, "✂ آية " + AR(x.ayahs[0]) + (x.ayahs[1] !== x.ayahs[0] ? "–" + AR(x.ayahs[1]) : "")),
+          el("span", { class: "tx" }, "من " + clock(x.from) + " إلى " + clock(x.to)), el("span", { class: "t" }, clock(x.from)))));
+      }
       // the goings back the tool added itself: to hear, and to move their ↺ mark on the wave if it is not in place
-      const AU = (S.doc.repeats_added || []).filter((x) => x.by !== "hand");
+      const AU =(S.doc.repeats_added || []).filter((x) => x.by !== "hand");
       if (AU.length) {
         const fa = sec("↺ إعادات أضافها البرنامج أو صحّحها", AU.length);
         fa.append(el("p", { class: "hint" }, "«أُضيفت»: سكتة داخل زمن كلمة، أو وقفة بين جملتين، بعدها قراءة يطابقها النموذج أكثر إن كانت رجوعًا. ومنها الكلمة تُقرأ كاملة ثم تُعاد بعد السكتة. «صُحّحت» أو «حُذفت»: إعادة رصدها التزمين، ثم نظر البرنامج في المقطع وحده فوجد قراءة أخرى يوافقها النموذج أكثر. استمع؛ وإن لم تكن بداية الإعادة في مكانها فاسحب علامة ↺ على الموجة."));

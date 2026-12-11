@@ -36,17 +36,22 @@
      Returns { end (the state it ended in), score, visits: [[state, firstFrame, lastFrame + 1], ...] in time order }. A state can
      have more than one visit when the reading went back over it. */
   function take(head, P, st, o) {
-    const T = head.frames, C = head.classes, V = head.values, NS = st.length, W = Math.min(o.width || 2000, NS - o.start), K = o.back || 0;
+    const T = head.frames, C = head.classes, V = head.values, NS = st.length, K = o.back || 0;
     const em = (t, s) => V[t * C + (st[s] < 0 ? BLANK : P[st[s]])];
     if (!T) return { end: o.start, visits: [] };
     // for each blank, the blank K words ahead: the furthest a path may come back from
     const reach = new Int32Array(NS).fill(-1);
     if (K) { const B = []; for (let s = 0; s < NS; s++) if (st[s] < 0) B.push(s); B.forEach((s, j) => { reach[s] = B[Math.min(B.length - 1, j + K)]; }); }
-    const los = new Int32Array(T), back = new Int16Array(T * W);
-    let lo = o.start, dp = new Float64Array(W).fill(NEG), nx = new Float64Array(W);
-    dp[0] = em(0, lo);
-    if (W > 1) dp[1] = em(0, lo + 1);   // the first take may start in its first blank or its first unit (step 10)
-    if (o.start > 0 && st[o.start] < 0 && W > 1) dp[1] = NEG;   // a later take goes on from the blank the take before ended in
+    // a later take keeps a quarter of the window behind the blank it goes on from, as every frame after keeps behind the best
+    // state, so the reading may go back from there (a cut in the stop before a going back: al-Husary's teaching mushaf,
+    // al-Baqara 168, the cut at 6909.5 s; with the window beginning at that blank the going back to كُلُوا could not be taken,
+    // and 36 words were squeezed into 15 s, Ahmad, 11 Dec). Nothing is in those states at the first frame.
+    const behind = o.start > 0 ? Math.min(o.start, (o.width || 2000) >> 2) : 0, W = Math.min(o.width || 2000, NS - o.start + behind);
+    let lo = o.start - behind, dp = new Float64Array(W).fill(NEG), nx = new Float64Array(W);
+    const los = new Int32Array(T), back = new Int16Array(T * W), z = o.start - lo;
+    dp[z] = em(0, o.start);
+    if (z + 1 < W) dp[z + 1] = em(0, o.start + 1);   // the first take may start in its first blank or its first unit (step 10)
+    if (o.start > 0 && st[o.start] < 0 && z + 1 < W) dp[z + 1] = NEG;   // a later take goes on from the blank the take before ended in
     if (o.start === 0 && o.entries) for (const e of o.entries) {   // or from a blank further on, the words before it not read
       if (e - lo < W) dp[e - lo] = Math.max(dp[e - lo], em(0, e));
       if (e + 1 - lo < W && st[e + 1] >= 0) dp[e + 1 - lo] = Math.max(dp[e + 1 - lo], em(0, e + 1));
