@@ -7,8 +7,8 @@
 <script src="quranlab-key.js"></script>
 <script src="align.js?v=9"></script>
 <script src="audio.js?v=8"></script>
-<script src="munajjam.js?v=13"></script>
-<script src="editor.js?v=14"></script>
+<script src="munajjam.js?v=14"></script>
+<script src="editor.js?v=15"></script>
 <script src="review.js?v=8"></script>
 <script src="mp3header.js?v=8"></script>
 <style>
@@ -621,7 +621,10 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   if (xi < 0) return null;
   const x = flat[xi], nx = flat[xi + 1], fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
   if (fx(x)) return null;
-  const before = flat.slice(0, xi).filter((w) => !w.is_repetition && !fx(w)).slice(-15).concat([x]);
+  // X read again (a going back already there, its word chosen again): the words before it in the mushaf, not in time, which
+  // after the stop it went back from run past it (al-Baqara 266, Badr al-Turki: «الْأَنْهَارُ» read again after itself)
+  const tx = (w) => w.ayah_number * 10000 + w.word_index;
+  const before = flat.slice(0, xi).filter((w) => !w.is_repetition && !fx(w) && (!x.is_repetition || tx(w) < tx(x))).slice(-15).concat([x]);
   let e = before.length - 1, t1 = x.end, follow = null;
   if (nx && nx.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
   else if (nx) { follow = nx; t1 = nx.end; }

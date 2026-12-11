@@ -436,7 +436,12 @@
     const A = ayah(x.ayah_number), e = A && A.words.find((w) => w.word_index === x.word_index && Math.abs(w.start - x.start) < 0.05);
     if (!e) throw new Error("لم أجد الكلمة في الملف");
     if (seq.length !== times.length || times.some((t) => !t)) throw new Error("لم تُحسب أزمنة كل الكلمات المعادة");
-    e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
+    // a word read again that held a whole going back, the going back begun where it begins (Badr al-Turki, al-Baqara 266:
+    // «الْأَنْهَارُ» read again over the voice of «تَجْرِي مِن تَحْتِهَا الْأَنْهَارُ», Ahmad): these words are what it held,
+    // and it goes. Kept, it stood at the going back's start over the first word's voice, with its own name.
+    const whole = !!e.is_repetition && quietStart <= e.start + 0.02;
+    if (whole) A.words.splice(A.words.indexOf(e), 1);
+    else e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
     const added = seq.map((w, j) => {
       const B = ayah(w.ayah_number); if (!B) return null;
       const n = { word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true };
@@ -444,7 +449,7 @@
     });
     // the going back begins where the voice comes back after the stop, as at every stop (regroup); the review screen keeps
     // its own sentences, so it is done here (opt.sil)
-    if (opt.sil && added[0]) fitStop(e, added[0], opt.sil, out.min_pause || 0.3);
+    if (opt.sil && added[0] && !whole) fitStop(e, added[0], opt.sil, out.min_pause || 0.3);
     if (opt.next && opt.next.to) {
       const N = ayah(opt.next.ayah_number), n = N && N.words.find((w) => w.word_index === opt.next.word_index && Math.abs(w.start - opt.next.start) < 0.05);
       if (n) n.start = r(Math.min(n.end - 0.02, Math.max(opt.next.to[0], times[times.length - 1][1])));

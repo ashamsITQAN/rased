@@ -424,7 +424,8 @@
       // the words read before it, in order: the reading may have gone back to any of the last 15, or to this word itself
       const fx = (w) => Munajjam.fixedWord(S.doc.surah_number, w.ayah, w.index);
       if (fx(X)) { rpBox.append(el("p", {}, "«" + X.label + "» من البسملة أو الحروف في أول السورة، وهذه لا إعادة فيها."), close()); return; }
-      const before = W_.filter((w) => !w.rep && !fx(w) && w.start < X.start).slice(-15).concat([X]);
+      const tx = (w) => w.ayah * 10000 + w.index;   // X read again: the words before it in the mushaf (findRepeat in index.html)
+      const before = W_.filter((w) => !w.rep && !fx(w) && w.start < X.start && (!X.rep || tx(w) < tx(X))).slice(-15).concat([X]);
       const row = el("div", { class: "ed-rp-words" });
       row.append(el("button", { class: "main", title: "يختار البرنامج كلمة الرجوع من الصوت", onclick: () => repeatDo(X, null, t0) }, "✦ اختر آليًا"));
       before.forEach((w) => row.append(btn("«" + w.label + "»" + (w.ayah !== X.ayah ? " (آية " + AR(w.ayah) + ")" : ""), "يعيد من هذه الكلمة", () => repeatDo(X, w, t0))));
@@ -436,7 +437,14 @@
       rpBox.innerHTML = ""; const msg = el("p", { role: "status" }, "جارٍ حساب أزمنة الإعادة من الصوت…"); rpBox.append(msg);
       try {
         relabel();
-        const base = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), x = { ayah_number: X.ayah, word_index: X.index, start: X.start, end: X.end }, qs = quietBefore(X.start, t0);
+        let qs = quietBefore(X.start, t0);
+        // a word read again with no silence in it before the place chosen: the going back is already there and begins where
+        // the word does; the reviewer asks which word it went back to. Its words are found from there, and they take the
+        // word's place (Munajjam.repeatWords). Badr al-Turki, al-Baqara 266 (Ahmad): «الْأَنْهَارُ» read again held
+        // «تَجْرِي مِن تَحْتِهَا الْأَنْهَارُ», and was kept at the start over «تَجْرِي» with its own name.
+        const redo = X.rep && qs >= t0 - 1e-6;
+        if (redo) { t0 = X.start; qs = X.start; }
+        const base = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), x = { ayah_number: X.ayah, word_index: X.index, start: X.start, end: X.end };
         const f = await o.repeat(base, x, t0, qs, restart ? { ayah_number: restart.ayah, word_index: restart.index } : null);
         if (!f) throw new Error("لم يجد النموذج هذه الكلمات في هذا المقطع" + (restart ? " (ربما الكلمة التي بعدها مُعادة: اختر كلمة أقدم أو «اختر آليًا»)" : ""));
         push(true);
@@ -447,7 +455,10 @@
         const RW = items("words").find((w) => w.rep && w.ayah === f.seq[0].ayah_number && w.index === f.seq[0].word_index && Math.abs(w.end - f.times[0][1]) < 0.002);
         const G = items("groups"), gi = G.findIndex((g) => X.start >= g.start - 1e-6 && X.start < g.end);
         let ni = -1;
-        if (gi >= 0 && XW) { const g = G[gi], b = Object.assign({}, g, { start: RW ? RW.start : f.times[0][0], rep: true, at: f.seq[0] }); g.end = XW.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
+        if (redo) {   // the sentence of the going back stays, begun where its first word now begins, gone back to it
+          const k = G.findIndex((g) => X.start >= g.start - 0.06 && X.start < g.end);
+          if (k >= 0) { Object.assign(G[k], { start: Math.min(G[k].start, RW ? RW.start : f.times[0][0]), rep: true, at: f.seq[0] }); ni = k; }
+        } else if (gi >= 0 && XW) { const g = G[gi], b = Object.assign({}, g, { start: RW ? RW.start : f.times[0][0], rep: true, at: f.seq[0] }); g.end = XW.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
         // a going back the model caught late, right after these words: one going back with them (at-Tawba 94)
         const lastEnd = f.times[f.times.length - 1][1], nb = ni >= 0 && G[ni + 1];
         if (nb && nb.rep && nb.start >= lastEnd - 0.05 && nb.start - lastEnd < 0.3) { G[ni].end = nb.end; G.splice(ni + 1, 1); }
