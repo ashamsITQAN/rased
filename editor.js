@@ -54,6 +54,7 @@
       apartBtn, btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
       btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(true); S.T = JSON.parse(S.orig); S.doc = S.origDoc; S.sel = null; mark(); } }),
       btn("↺ أضف إعادة", "في الكلمة المختارة إعادة لم تُرصد: ضع المؤشر حيث بدأ القارئ يعيد، ثم اختر الكلمة التي رجع إليها", () => repeatAsk()),
+      btn("✕ لم تُقرأ هنا", "الكلمة المختارة لم يقلها القارئ في هذا الموضع (مثل «مَّا» بعد «عَنْهُم» حين يقف على «عنهم»: الميم ميم «عنهم»). تُحذف هذه القراءة وحدها، وتأخذ الكلمة التي قبلها وقتها، وتصير قراءتها التالية هي الأولى", () => dropSel()),
       btn("💾 احفظ", "Ctrl+S", () => save()), dlgBtn);
     const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
     const detail = el("div", { class: "ed-detail" });
@@ -477,6 +478,20 @@
         if (pg && pg.end > g.start) pg.end = g.start;
         relabel(); mark(); paintDetail(); status.textContent = "● نُقلت بداية الإعادة إلى " + clock(g.start) + "، لم تُحفظ بعد";
       } catch (e) { status.textContent = "✗ لم تُنقل الإعادة: " + (e.message || e); draw(); }
+    }
+    /* A reading of a word the reciter did not say there (Ahmad, az-Zumar 50: «مَّا» given a reading before the stop on «عَنْهُم»):
+       taken away (Munajjam.dropWord); the sentences stay as the reviewer has them. Undo brings it back. */
+    function dropSel() {
+      const W_ = items("words"), ct = audio.currentTime;
+      const X = S.sel && S.sel.k === "words" ? W_[S.sel.i] : W_.find((w) => ct >= w.start && ct < w.end);
+      if (!X) { status.textContent = "اختر في صف الكلمات الكلمة التي لم تُقرأ هنا، ثم اضغط «✕ لم تُقرأ هنا»"; return; }
+      if (X.ayah <= 0) { status.textContent = "✗ «" + X.label + "» من الاستعاذة أو البسملة، ولا تُحذف"; return; }
+      relabel();
+      const r = Munajjam.dropWord(Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), { ayah_number: X.ayah, word_index: X.index, start: X.start });
+      if (!r.doc) { status.textContent = "✗ لم تُحذف: " + r.why; return; }
+      push(true); S.doc = r.doc;
+      const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc); S.T.groups = G0;
+      relabel(); S.sel = null; mark(); paintDetail(); status.textContent = "● حُذفت «" + X.label + "» من هذا الموضع (آية " + AR(X.ayah) + ")، لم تُحفظ بعد";
     }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {

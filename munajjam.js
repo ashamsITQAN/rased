@@ -531,6 +531,31 @@
     out.hand_spans = spans.map((x) => x.slice());
     return out;
   }
-  const api = { readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  /* dropWord(doc, x): one reading of a word taken away where the reciter did not say it (Ahmad, az-Zumar 50, al-Husary in the
+     Mu'allim: he stopped on «عَنْهُم» and went back to «فَمَا», and the model gave «مَّا» a reading before the stop, from the
+     meem of «عنهم» merged into it, so the stop was counted on «ما»). x { ayah_number, word_index, start }. The word read just
+     before it, when it touches it, takes its time (the sound was that word's); where it was the first reading, the next
+     reading of the same word becomes the first. A word read only once is never taken away: every word of the surah stays
+     timed. Returns { doc } or { why } (in Arabic, for the reviewer). The sentences are made again from the words by fromTiers
+     (the editor keeps its own). */
+  function dropWord(doc, x) {
+    const out = JSON.parse(JSON.stringify(doc)), A = out.ayahs.find((a) => a.ayah_number === x.ayah_number);
+    const w = A && A.words.find((v) => v.word_index === x.word_index && v.start != null && Math.abs(v.start - x.start) < 0.0015);
+    if (!w) return { why: "لم أجد الكلمة في الملف" };
+    if (fixedWord(out.surah_number, x.ayah_number, x.word_index)) return { why: "«" + w.word + "» من البسملة أو الحروف في أول السورة، ولا تُحذف" };
+    const same = A.words.filter((v) => v !== w && v.word_index === x.word_index && v.start != null).sort((p, q) => p.start - q.start);
+    if (!same.length) return { why: "«" + w.word + "» لم تُقرأ في السورة إلا هنا، فلا تُحذف: كل كلمة في السورة تبقى مزمّنة" };
+    const all = []; out.ayahs.forEach((a) => (a.words || []).forEach((v) => { if (v.start != null && v !== w) all.push(v); }));
+    const prev = all.filter((v) => v.start < w.start).sort((p, q) => q.start - p.start)[0];
+    if (prev && Math.abs(prev.end - w.start) < 0.0015) prev.end = w.end;
+    if (!w.is_repetition) { const n = same.find((v) => v.start > w.start) || same[0]; n.is_repetition = false; }
+    A.words.splice(A.words.indexOf(w), 1);
+    if (A.words.length) { A.start = Math.min(...A.words.map((v) => v.start)); A.end = Math.max(...A.words.map((v) => v.end)); }
+    out.doubts = (out.doubts || []).filter((d) => !(d.ayah_number === x.ayah_number && d.word_index === x.word_index && Math.abs(d.start - x.start) < 0.05));
+    out.words_dropped = (out.words_dropped || []).concat([{ by: "hand", ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end }]);
+    out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
+    return { doc: out };
+  }
+  const api = { dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

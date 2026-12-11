@@ -221,6 +221,28 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   if (g.reading !== 2 || !g.back_from || g.back_from.word !== "b") fails.push("munajjam readings: the sentence's copy of the word was not marked");
   if (d.ayahs[0].words[2].reading != null) fails.push("munajjam readings: changed the doc it was given");
 }
+// a reading of a word the reciter did not say there is taken away (dropWord, Ahmad, az-Zumar 50): «ما» timed before the stop
+// on «عنهم»; «عنهم» takes its time, the «ما» read after going back becomes the first, and the stop is on «عنهم». A word read
+// once, or one of the opening letters, is never taken away.
+{
+  const mj = require("../munajjam.js");
+  const V = (i, w, s, e, rep) => ({ ayah_number: 50, word_index: i, word: w, start: s, end: e, is_repetition: !!rep });
+  const d = { surah_number: 39, ayahs: [{ ayah_number: 50, start: 0, end: 9, words: [V(6, "فما", 0, 1), V(7, "أغنى", 1, 2), V(8, "عنهم", 2, 2.98), V(9, "ما", 2.98, 3),
+    V(6, "فما", 5, 6, 1), V(7, "أغنى", 6, 7, 1), V(8, "عنهم", 7, 7.5, 1), V(9, "ما", 7.5, 8, 1), V(10, "كانوا", 8, 9)] }],
+    breath_groups: [{ start_time: 0, end_time: 3, is_repetition: false }, { start_time: 5, end_time: 9, is_repetition: true }] };
+  const r = mj.dropWord(d, { ayah_number: 50, word_index: 9, start: 2.98 });
+  const got = r.doc && r.doc.ayahs[0].words.map((w) => (w.is_repetition ? "R" : "") + w.word + w.start + "-" + w.end).join(" ");
+  if (got !== "فما0-1 أغنى1-2 عنهم2-3 Rفما5-6 Rأغنى6-7 Rعنهم7-7.5 ما7.5-8 كانوا8-9") fails.push("munajjam dropWord: " + got);
+  const T = r.doc && mj.toTiers(r.doc); if (T) T.groups = mj.toTiers(d).groups;
+  const f = T && mj.fromTiers(r.doc, T, 9, null), g0 = f && f.breath_groups[0];
+  if (!g0 || g0.words.map((w) => w.word).join(" ") !== "فما أغنى عنهم" || !f.breath_groups[1].is_repetition) fails.push("munajjam dropWord sentences: " + JSON.stringify(g0 && g0.words.map((w) => w.word)));
+  if (!f || mj.readings(f).breath_groups[1].words[0].back_from.word !== "عنهم") fails.push("munajjam dropWord: the going back is not from «عنهم»");
+  if (!r.doc || r.doc.words_dropped.length !== 1 || d.ayahs[0].words.length !== 9) fails.push("munajjam dropWord: not recorded, or changed the doc it was given");
+  if (mj.dropWord(d, { ayah_number: 50, word_index: 10, start: 8 }).doc) fails.push("munajjam dropWord took away a word read only once");
+  const h = f && mj.handSpans(d, f); if (!h || !h.length) fails.push("munajjam dropWord: not kept as a change by hand");
+  const L = { surah_number: 2, ayahs: [{ ayah_number: 1, start: 0, end: 2, words: [V(1, "الم", 0, 1), V(1, "الم", 1, 2, 1)].map((w) => Object.assign(w, { ayah_number: 1 })) }], breath_groups: [] };
+  if (mj.dropWord(L, { ayah_number: 1, word_index: 1, start: 1 }).doc) fails.push("munajjam dropWord took away an opening letter");
+}
 console.log(`tazmin: ${checked} cases with the engine's spans; ${correct} correct recitations, none going back` + (fails.length ? ` — ${fails.length} failures` : ""));
 fails.slice(0, 20).forEach((x) => console.log("  " + x));
 if (!checked || fails.length) process.exit(1);
