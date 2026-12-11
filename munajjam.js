@@ -548,8 +548,9 @@
      before it, when it touches it, takes its time (the sound was that word's); where it was the first reading, the next
      reading of the same word becomes the first. A word read only once is never taken away: every word of the surah stays
      timed. Returns { doc } or { why } (in Arabic, for the reviewer). The sentences are made again from the words by fromTiers
-     (the editor keeps its own). */
-  function dropWord(doc, x) {
+     (the editor keeps its own). by: "hand" (the reviewer, the default) or "model" (stopPlaces, heard by the timing head: the
+     file is not marked edited by hand, and why says so). */
+  function dropWord(doc, x, by) {
     const out = JSON.parse(JSON.stringify(doc)), A = out.ayahs.find((a) => a.ayah_number === x.ayah_number);
     const w = A && A.words.find((v) => v.word_index === x.word_index && v.start != null && Math.abs(v.start - x.start) < 0.0015);
     if (!w) return { why: "لم أجد الكلمة في الملف" };
@@ -563,10 +564,34 @@
     A.words.splice(A.words.indexOf(w), 1);
     if (A.words.length) { A.start = Math.min(...A.words.map((v) => v.start)); A.end = Math.max(...A.words.map((v) => v.end)); }
     out.doubts = (out.doubts || []).filter((d) => !(d.ayah_number === x.ayah_number && d.word_index === x.word_index && Math.abs(d.start - x.start) < 0.05));
-    out.words_dropped = (out.words_dropped || []).concat([{ by: "hand", ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end }]);
-    out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
+    const model = by === "model";
+    out.words_dropped = (out.words_dropped || []).concat([Object.assign({ by: model ? "model" : "hand", ayah_number: w.ayah_number, word_index: w.word_index, word: w.word, start: w.start, end: w.end }, model ? { why: "timing head: the word not heard before the stop" } : {})]);
+    if (!model) out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
     return { doc: out };
   }
-  const api = { liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  /* stopPlaces(doc): the stops where the word before the silence may not have been said there (Ahmad, 11 Dec, az-Zumar 50 and
+     35 more in al-Husary's Mu'allim: the meem of «عَنْهُم» merged into «مَّا», and the model gave «مَّا» a reading before the
+     stop). Each sentence followed by a going back whose last word X is read again in that going back (or the sentence after
+     it), with a word P before X in the same sentence; neither is the basmala or the opening letters, and no place the
+     reviewer changed by hand. Returns [{ P, X, end }]: end where the sentence ends; the timing head tells whether X was heard
+     there (index.html, stopWords). */
+  function stopPlaces(doc) {
+    const flat = []; doc.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) flat.push(w); }));
+    flat.sort((p, q) => p.start - q.start);
+    const G = (doc.breath_groups || []).slice().sort((p, q) => p.start_time - q.start_time), hand = doc.hand_spans || [], out = [];
+    const fx = (w) => w.ayah_number <= 0 || fixedWord(doc.surah_number, w.ayah_number, w.word_index);
+    const mid = (w) => (w.start + w.end) / 2;
+    G.forEach((g, k) => {
+      const nx = G[k + 1]; if (!nx || !nx.is_repetition) return;
+      const ws = flat.filter((w) => mid(w) >= g.start_time && mid(w) < g.end_time); if (ws.length < 2) return;
+      const X = ws[ws.length - 1], P = ws[ws.length - 2]; if (fx(X) || fx(P)) return;
+      const to = (G[k + 2] || nx).end_time;
+      if (!flat.some((w) => w !== X && w.ayah_number === X.ayah_number && w.word_index === X.word_index && w.start >= nx.start_time - 0.02 && w.start < to)) return;
+      if (hand.some(([a, b]) => g.end_time > a && P.start < b)) return;
+      out.push({ P, X, end: g.end_time });
+    });
+    return out;
+  }
+  const api = { stopPlaces, liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

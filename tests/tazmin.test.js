@@ -247,6 +247,22 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const L = { surah_number: 2, ayahs: [{ ayah_number: 1, start: 0, end: 2, words: [V(1, "الم", 0, 1), V(1, "الم", 1, 2, 1)].map((w) => Object.assign(w, { ayah_number: 1 })) }], breath_groups: [] };
   if (mj.dropWord(L, { ayah_number: 1, word_index: 1, start: 1 }).doc) fails.push("munajjam dropWord took away an opening letter");
 }
+// the stops the timing head is asked about (stopPlaces): a sentence followed by a going back that reads its last word again
+{
+  const mj = require("../munajjam.js");
+  const V = (i, w, s, e, rep) => ({ ayah_number: 50, word_index: i, word: w, start: s, end: e, is_repetition: !!rep });
+  const d = { surah_number: 39, ayahs: [{ ayah_number: 50, start: 0, end: 9, words: [V(6, "فما", 0, 1), V(7, "أغنى", 1, 2), V(8, "عنهم", 2, 2.98), V(9, "ما", 2.98, 3),
+    V(6, "فما", 5, 6, 1), V(7, "أغنى", 6, 7, 1), V(8, "عنهم", 7, 7.5, 1), V(9, "ما", 7.5, 8, 1), V(10, "كانوا", 8, 9)] }],
+    breath_groups: [{ start_time: 0, end_time: 3.4, is_repetition: false }, { start_time: 4.6, end_time: 9, is_repetition: true }] };
+  const pl = mj.stopPlaces(d);
+  if (pl.length !== 1 || pl[0].X.word !== "ما" || pl[0].P.word !== "عنهم" || pl[0].end !== 3.4) fails.push("munajjam stopPlaces: " + JSON.stringify(pl.map((x) => [x.P.word, x.X.word, x.end])));
+  const nb = JSON.parse(JSON.stringify(d)); nb.breath_groups[1].is_repetition = false;
+  if (mj.stopPlaces(nb).length) fails.push("munajjam stopPlaces: a stop with no going back after it");
+  const hd = Object.assign({}, d, { hand_spans: [[2.5, 3.2]] });
+  if (mj.stopPlaces(hd).length) fails.push("munajjam stopPlaces: a place changed by hand");
+  const r = mj.dropWord(d, { ayah_number: 50, word_index: 9, start: 2.98 }, "model");
+  if (!r.doc || r.doc.words_dropped[0].by !== "model" || /manual/.test(r.doc.method || "")) fails.push("munajjam dropWord by the model: marked as by hand");
+}
 console.log(`tazmin: ${checked} cases with the engine's spans; ${correct} correct recitations, none going back` + (fails.length ? ` — ${fails.length} failures` : ""));
 fails.slice(0, 20).forEach((x) => console.log("  " + x));
 if (!checked || fails.length) process.exit(1);
