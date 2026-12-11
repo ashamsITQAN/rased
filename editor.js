@@ -56,7 +56,7 @@
       apartBtn, btn("قسّم الجملة عند المؤشر", "يقسم الجملة التي فيها المؤشر", () => splitGroup()), btn("ادمج الجملة مع التالية", "يدمج الجملة المختارة مع التي بعدها", () => mergeGroup()),
       btn("↶ تراجع", "Ctrl+Z", () => undo()), btn("استرجع التزمين الأصلي", "يعيد الأزمنة كما فُتحت", () => { if (confirm("تُلغى كل تعديلاتك منذ فتح الملف. أتابع؟")) { push(true); S.T = JSON.parse(S.orig); S.doc = S.origDoc; S.sel = null; mark(); } }),
       btn("↺ أضف إعادة", "في الكلمة المختارة إعادة لم تُرصد: ضع المؤشر حيث بدأ القارئ يعيد، ثم اختر الكلمة التي رجع إليها", () => repeatAsk()),
-      btn("✕ لم تُقرأ هنا", "الكلمة المختارة لم يقلها القارئ في هذا الموضع (مثل «مَّا» بعد «عَنْهُم» حين يقف على «عنهم»: الميم ميم «عنهم»). تُحذف هذه القراءة وحدها، وتأخذ الكلمة التي قبلها وقتها، وتصير قراءتها التالية هي الأولى", () => dropSel()),
+      btn("🗑 احذف", "يحذف المختار (أو زر Delete): كلمة لم يقلها القارئ هنا، أو إعادة ↺ لا داعي لها (تُحذف كلماتها المعادة وتبقى الجملة)، أو جملة فارغة، أو جملة عادية فتُضم إلى التي قبلها، أو موضع «⏸ للسماع» ليس فيه رجوع", () => remove()),
       btn("💾 احفظ", "Ctrl+S", () => save()), dlgBtn);
     const canvas = el("canvas", { class: "ed-canvas", tabindex: "0", "aria-label": "موجة الصوت وصفوف الآيات والجمل والكلمات" });
     const detail = el("div", { class: "ed-detail" });
@@ -224,7 +224,7 @@
       const red = "#c62828";
       (S.doc.doubts || []).forEach((d) => {
         const x1 = t2x(d.quiet[0]), x2 = Math.max(x1 + 3, t2x(d.quiet[1])); if (x2 < 0 || x1 > w) return;
-        ctx.fillStyle = "rgba(198,40,40,.25)"; ctx.fillRect(x1, y0, x2 - x1, WAVE); ctx.strokeStyle = red; ctx.lineWidth = 2; ctx.strokeRect(x1 + 1, y0 + 1, x2 - x1 - 2, WAVE - 2);
+        ctx.fillStyle = "rgba(198,40,40,.25)"; ctx.fillRect(x1, y0, x2 - x1, WAVE); const on = S.dsel != null && S.doc.doubts[S.dsel] === d; ctx.strokeStyle = on ? gold : red; ctx.lineWidth = on ? 4 : 2; ctx.strokeRect(x1 + 1, y0 + 1, x2 - x1 - 2, WAVE - 2);
         ctx.fillStyle = red; ctx.font = "bold 13px Segoe UI, Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.direction = "rtl"; ctx.fillText("⏸ للسماع", (x1 + x2) / 2, y0 + 4);
       });
       // the ↺ mark at the start of each going back: a line over the wave and a tab at its foot, dragged to move it
@@ -350,8 +350,8 @@
       const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left;
       if (d.zone === "rep") { if (d.moved) repeatMove(d.gi, d.repT); else { S.sel = { k: "groups", i: d.gi }; setActive("groups"); paintDetail(); seek(Math.max(0, items("groups")[d.gi].start - 1)); } return; }
       if (d.moved) { if (d.edge) { S.sel = { k: d.k, i: d.edge.i }; setActive(d.k); paintDetail(); } return; }
-      if (d.zone === "wave") seek(x2t(x));
-      else if (d.zone === "row") { setActive(d.k); if (d.inside >= 0) { S.sel = { k: d.k, i: d.inside }; paintDetail(); playItem(); } else seek(x2t(x)); }
+      if (d.zone === "wave") { const t = x2t(x), di = (S.doc.doubts || []).findIndex((q) => t >= q.quiet[0] - 0.05 && t <= q.quiet[1] + 0.05); S.dsel = di >= 0 ? di : null; if (di >= 0) S.sel = null; seek(t); paintDetail(); }
+      else if (d.zone === "row") { S.dsel = null; setActive(d.k); if (d.inside >= 0) { S.sel = { k: d.k, i: d.inside }; paintDetail(); playItem(); } else seek(x2t(x)); }
     };
     window.addEventListener("mouseup", onUp);
     canvas.addEventListener("wheel", (ev) => {
@@ -400,7 +400,7 @@
     }
     // withDoc: the file itself changes too (a going back added: words that were not in it), so it is kept for undo as well
     function push(withDoc) { S.undo.push({ T: JSON.stringify(S.T), doc: withDoc ? S.doc : null }); if (S.undo.length > 200) S.undo.shift(); }
-    function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x.T); if (x.doc) S.doc = x.doc; S.sel = null; mark(); paintDetail(); }
+    function undo() { const x = S.undo.pop(); if (!x) return; S.T = JSON.parse(x.T); if (x.doc) S.doc = x.doc; S.sel = null; S.dsel = null; mark(); paintDetail(); }
 
     /* A going back the model did not follow (Ahmad, at-Tawba 4): the reviewer says where the reading began again (the
        playhead, or the end of the silence of a place to listen to) and to which word it went back, or lets the tool choose
@@ -481,6 +481,40 @@
         relabel(); mark(); paintDetail(); status.textContent = "● نُقلت بداية الإعادة إلى " + clock(g.start) + "، لم تُحفظ بعد";
       } catch (e) { status.textContent = "✗ لم تُنقل الإعادة: " + (e.message || e); draw(); }
     }
+    /* 🗑 (Ahmad, 11 Dec: «زر حذف إذا وجدت كلمة غير مقروءة أحذفها، علامة إعادة ملهاش داعي أحذفها، جملة مثل هذه أحذفها»): what
+       is selected goes: a word (dropSel), a sentence (dropGroup), or a place to listen to chosen on the wave (no going back
+       there: Munajjam.noGoingBack, as the tool records it). The ayat are not taken away. Undo brings any of them back. */
+    function remove() {
+      if (!S.sel && S.dsel != null) {
+        const d = (S.doc.doubts || [])[S.dsel]; if (!d) return;
+        push(true); S.doc = Munajjam.noGoingBack(S.doc, d); S.dsel = null; mark(); paintDetail(); dlgCount();
+        status.textContent = "● أُزيل موضع السماع في «" + d.word + "»: لا رجوع فيه، لم يُحفظ بعد"; return;
+      }
+      if (!S.sel) { status.textContent = "اختر ما تحذفه: كلمة أو جملة أو علامة ↺، أو موضع «⏸ للسماع» على الموجة، ثم اضغط «🗑 احذف»"; return; }
+      if (S.sel.k === "words") return dropSel();
+      if (S.sel.k === "groups") return dropGroup();
+      status.textContent = "الآيات لا تُحذف: اسحب حدودها";
+    }
+    function dropGroup() {
+      const G = items("groups"), i = S.sel.i, g = G[i]; if (!g) return;
+      const inG = (x) => items("words").filter((w) => (w.start + w.end) / 2 >= x.start && (w.start + w.end) / 2 < x.end);
+      const ws = inG(g);
+      if (!ws.length) { push(); G.splice(i, 1); relabel(); S.sel = null; mark(); paintDetail(); status.textContent = "● حُذفت الجملة الفارغة، لم تُحفظ بعد"; return; }
+      if (g.rep) {   // the going back taken away: the words read again at its start; the sentence stays, from its next word
+        const run = []; for (const w of ws) { if (w.rep) run.push(w); else break; }
+        relabel();
+        let doc = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil);
+        for (const w of run) { const r = Munajjam.dropWord(doc, { ayah_number: w.ayah, word_index: w.index, start: w.start }); if (!r.doc) { status.textContent = "✗ لم تُحذف الإعادة: " + r.why; return; } doc = r.doc; }
+        push(true); S.doc = doc;
+        const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc); g.rep = false; g.at = null;
+        const left = inG(g); if (left.length) g.start = left[0].start; else G0.splice(G0.indexOf(g), 1);
+        S.T.groups = G0; relabel(); S.sel = null; mark(); paintDetail(); dlgCount();
+        status.textContent = "● حُذفت الإعادة" + (run.length ? " («" + run.map((w) => w.label).join(" ") + "»)" : "") + "، لم تُحفظ بعد"; return;
+      }
+      if (!i) { status.textContent = "✗ لا جملة قبلها تُضم إليها"; return; }
+      push(); G[i - 1].end = g.end; G.splice(i, 1); relabel(); S.sel = { k: "groups", i: i - 1 }; mark(); paintDetail();
+      status.textContent = "● ضُمّت الجملة إلى التي قبلها، لم تُحفظ بعد";
+    }
     /* A reading of a word the reciter did not say there (Ahmad, az-Zumar 50: «مَّا» given a reading before the stop on «عَنْهُم»):
        taken away (Munajjam.dropWord); the sentences stay as the reviewer has them. Undo brings it back. */
     function dropSel() {
@@ -504,7 +538,10 @@
     }
 
     function paintDetail() {
-      detail.innerHTML = ""; if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا. المثلث المفرّغ ▽ أعلى صفّي الآيات والجمل موضع القص، يُحسب من الأزمنة الحقيقية ونوع التلاوة (" + (S.doc.recording === "reverb" ? "فيها صدى: قبل بدء الصوت" : "خام: منتصف السكتة") + ").")); return; }
+      detail.innerHTML = "";
+      const dq = !S.sel && S.dsel != null && (S.doc.doubts || [])[S.dsel];
+      if (dq) { detail.append(el("strong", {}, "⏸ موضع للسماع: سكتة داخل «" + dq.word + "» (آية " + AR(dq.ayah_number) + ")"), el("span", { class: "hint" }, " إن لم يكن فيه رجوع فاضغط «🗑 احذف»، وإن كان فيه رجوع فاضغط «↺ أضف إعادة».")); return; }
+      if (!S.sel) { detail.append(el("span", { class: "hint" }, "اضغط على آية أو جملة أو كلمة لتسمعها وتعدّل حدودها. اسحب العلامة في صفها، أو اضبطها بالأرقام هنا. المثلث المفرّغ ▽ أعلى صفّي الآيات والجمل موضع القص، يُحسب من الأزمنة الحقيقية ونوع التلاوة (" + (S.doc.recording === "reverb" ? "فيها صدى: قبل بدء الصوت" : "خام: منتصف السكتة") + ").")); return; }
       const it = items(S.sel.k)[S.sel.i]; if (!it) return;
       const name = ROWS.find((r) => r[0] === S.sel.k)[1], lab = S.sel.k === "ayahs" ? (it.ayah === 0 ? "البسملة" : it.ayah < 0 ? "الاستعاذة" : "آية " + AR(it.ayah)) : (it.rep ? "↺ إعادة: " : "") + it.label + (it.at && it.rep ? " (رجع إلى آية " + AR(it.at.ayah_number) + "، الكلمة " + AR(it.at.word_index) + ")" : "");
       const num = (e) => { const inp = el("input", { type: "number", step: "0.01", value: it[e].toFixed(3), "aria-label": e === "start" ? "البداية بالثواني" : "النهاية بالثواني" }); inp.onchange = () => { push(); edgeMove(S.sel.k, S.sel.i, e, +inp.value); mark(); paintDetail(); }; return inp; };
@@ -593,6 +630,7 @@
       else if (k === "ArrowRight") { ev.preventDefault(); step(1); } else if (k === "ArrowLeft") { ev.preventDefault(); step(-1); }   // time runs left to right: the next item is to the rightr in time: ← goes forward
       else if (k === "ArrowDown") { ev.preventDefault(); stepAyah(1); } else if (k === "ArrowUp") { ev.preventDefault(); stepAyah(-1); }
       else if (k === "+" || k === "=") zoom(1.5); else if (k === "-") zoom(1 / 1.5); else if (k === "0") fitAll();
+      else if (k === "Delete") { ev.preventDefault(); remove(); }
       else if ((ev.ctrlKey || ev.metaKey) && (k === "z" || k === "Z")) { ev.preventDefault(); undo(); }
       else if ((ev.ctrlKey || ev.metaKey) && (k === "s" || k === "S")) { ev.preventDefault(); save(); }
     };
