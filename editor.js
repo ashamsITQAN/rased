@@ -23,6 +23,8 @@
     host.innerHTML = "";
     let alive = true;
     const S = { gain: 1, doc: o.doc, T: Munajjam.toTiers(o.doc), active: "words", sel: null, t0: 0, pps: 120, dur: 1, peaks: null, undo: [], dirty: false, follow: true, loop: false, stopAt: null, segStart: null, drag: null };
+    // a file saved before an empty sentence went with its word taken away: shown, and saved, without it
+    S.T.groups = Munajjam.liveGroups(o.doc, S.T.groups);
     S.orig = JSON.stringify(S.T); S.origDoc = o.doc;
     host._editor = S;   // for the page's own checks (tests in the browser)
     const url = URL.createObjectURL(o.file), audio = el("audio", { preload: "auto" }); audio.src = url;
@@ -497,7 +499,7 @@
     }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
     async function save() {
-      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); d.hand_spans = Munajjam.handSpans(S.origDoc, d); await o.save(d); S.doc = d; S.dirty = false; status.textContent = "✓ حُفظ"; }
+      try { if (S.drag) return; status.textContent = "جارٍ الحفظ…"; relabel(); const d = Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil); d.hand_spans = Munajjam.handSpans(S.origDoc, d); await o.save(d); S.doc = d; S.T.groups = Munajjam.toTiers(d).groups; draw(); paintList(false); S.dirty = false; status.textContent = "✓ حُفظ"; }
       catch (e) { status.textContent = "✗ لم يُحفظ: " + e.message; }
     }
 

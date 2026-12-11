@@ -180,6 +180,14 @@
     return { ayahs: ayahs.sort(byStart), groups: groups.sort(byStart), words: words.sort(byStart) };
   }
 
+  /* liveGroups(doc, groups, words): the sentences (tiers, seconds) without those left with no word inside the time of a word
+     taken away (dropWord), which were that word's alone. words: the doc's timed ayah words; taken from it when not given. */
+  function liveGroups(doc, groups, words) {
+    const ws = words || [].concat(...doc.ayahs.map((a) => (a.words || []).filter((w) => w.start != null))), gone = doc.words_dropped || [];
+    if (!gone.length) return groups;
+    const hasWord = (g) => ws.some((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end);
+    return groups.filter((g) => hasWord(g) || !gone.some((x) => g.start >= x.start - 0.0015 && g.end <= x.end + 0.0015));
+  }
   /* fromTiers(doc, tiers): the file again with the edited times. The ayat take their own tier's times, the words theirs and
      the sentences theirs; a sentence's words are the words whose middle falls inside it, cut to its bounds, as Munajjam does. */
   function fromTiers(doc, T, dur, sil) {
@@ -198,8 +206,7 @@
     const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
     // a sentence left with no word where a reading was taken away (dropWord: its only word, or the time a word held after
     // the one before it) was that word's alone: it goes with it (Ahmad, al-Anfal 34, an-Nisa 115, al-Anbiya 89)
-    const gone = out.words_dropped || [], hasWord = (g) => flat.some((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end);
-    T = Object.assign({}, T, { groups: T.groups.filter((g) => hasWord(g) || !gone.some((x) => g.start >= x.start - 0.0015 && g.end <= x.end + 0.0015)) });
+    T = Object.assign({}, T, { groups: liveGroups(out, T.groups, flat) });
     out.breath_groups = T.groups.map((g, i) => {
       const ws = flat.filter((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end).map((w) => Object.assign({}, w, { start: r(Math.max(w.start, g.start)), end: r(Math.min(w.end, g.end)) }));
       return { group_index: i + 1, start_time: r(g.start), end_time: r(g.end), duration: r(g.end - g.start), text: ws.length ? ws.map((w) => w.word).join(" ") : g.label, similarity: null, words: ws,
@@ -560,6 +567,6 @@
     out.method = /manual/.test(out.method || "") ? out.method : (out.method || "tool") + "+manual";
     return { doc: out };
   }
-  const api = { dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
