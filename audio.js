@@ -1,7 +1,9 @@
 /* Reading recitation files of any size in the browser.
    openAudio(file) gives { duration, read(a, n), peaks(onProgress) }: read returns n mono samples at 16 kHz from sample a,
    for the model; peaks the min and max of every 5 ms, for the waveform. A WAV file is read piece by piece (a surah of the
-   Mu'allim mushaf is 1.4 GB), resampled by the browser's own resampler; any other file is decoded whole.
+   Mu'allim mushaf is 1.4 GB), resampled by the browser's own resampler; an MP3 is decoded piece by piece, frame by frame
+   (al-Minshawi's al-Baqara, 2 h 50 min, decoded whole is 3.6 GB of samples, and the browser says «Unable to decode audio
+   data»), then resampled the same way; any other file (m4a, flac, ogg) is decoded whole.
    sha256(file, onProgress) is the file's SHA-256, read piece by piece, as Munajjam's audio_sha256.
    Both take reopen, a function that gives the file afresh: a File the browser handed over stops being readable when the
    file is touched on the disk while it is read (a sync program, an external drive that slept), and Chrome then says
@@ -61,9 +63,51 @@
     return out;
   }
 
+  /* An MP3, frame by frame. The frames' places are found once, the file read piece by piece. The samples of a stretch are
+     decoded by the browser from its frames alone, in blocks of BLOCK frames (53 s at 44.1 kHz, the last four kept for the
+     next read), each with LEAD frames before it that are decoded and dropped: they give the decoder its state (the bit
+     reservoir, the overlap of the frame before), so the samples kept are the ones the whole file decodes to. The whole file's
+     samples begin where the decoder begins them: after the encoder's delay and the decoder's own 529 samples when the file
+     has a LAME header (Xing/Info) that says the delay, and its padding is dropped at the end (as ffmpeg, which the browser
+     decodes with, does); a file without one keeps every sample. */
+  const LEAD = 10, BLOCK = 2048;
+  async function mp3Info(file, src) {
+    const H = root.Mp3Header; if (!H || !H.head || !/\.mp3$/i.test(file.name || "")) return null;
+    let buf = null, b0 = 0;
+    const get = async (o, n) => {   // the bytes [o, o + n) in buf (b0 its first byte's place in the file), or null past the end
+      if (o + n > file.size) return null;
+      if (!buf || o < b0 || o + n > b0 + buf.length) { b0 = o; buf = new Uint8Array(await src.bytes(o, Math.min(file.size, o + PIECE))); }
+      return buf;
+    };
+    let start = 0;
+    while (await get(start, 10) && buf[start - b0] === 0x49 && buf[start - b0 + 1] === 0x44 && buf[start - b0 + 2] === 0x33) { const t = start - b0; start += 10 + ((buf[t + 6] << 21) | (buf[t + 7] << 14) | (buf[t + 8] << 7) | buf[t + 9]) + (buf[t + 5] & 0x10 ? 10 : 0); }
+    const at1 = async (o) => (await get(o, 4)) ? H.head(buf, o - b0) : null;
+    const same = (a, x) => x && x.ver === a.ver && x.si === a.si;
+    let o = start, h = null;   // the first frame: a header followed by another of the same stream
+    for (const lim = Math.min(file.size, start + (1 << 20)); o < lim; o++) { h = await at1(o); if (h && same(h, await at1(o + h.size))) break; h = null; }
+    if (!h) return null;
+    let delay = 0, padding = 0, lame = false, first = o;
+    if (await get(o, h.size)) {   // a Xing/Info frame is not audio; a LAME header in it says the delay and the padding
+      const t = o - b0 + 4 + h.side, tag = String.fromCharCode(buf[t], buf[t + 1], buf[t + 2], buf[t + 3]);
+      if (tag === "Xing" || tag === "Info") {
+        const fl = (buf[t + 4] << 24) | (buf[t + 5] << 16) | (buf[t + 6] << 8) | buf[t + 7];
+        const v = t + 8 + (fl & 1 ? 4 : 0) + (fl & 2 ? 4 : 0) + (fl & 4 ? 100 : 0) + (fl & 8 ? 4 : 0), enc = String.fromCharCode(buf[v], buf[v + 1], buf[v + 2], buf[v + 3]);
+        if (/^(LAME|Lavf|Lavc)$/.test(enc) && v + 24 <= buf.length) { lame = true; delay = (buf[v + 21] << 4) | (buf[v + 22] >> 4); padding = ((buf[v + 22] & 15) << 8) | buf[v + 23]; }
+        first = o + h.size;
+      }
+    }
+    const at = []; let end = first;   // every audio frame's place, in order; the stream ends where the frames stop
+    for (o = first; ; ) {
+      const x = await at1(o); if (!same(h, x) || o + x.size > file.size) break;
+      at.push(o); o += x.size; end = o;
+    }
+    if (at.length < 2) return null;
+    const spf = h.spf, skip = lame ? delay + 529 : 0;
+    return { rate: h.rate, spf, at, end, skip, frames: Math.max(0, at.length * spf - (lame ? delay + padding : 0)) };
+  }
   async function openAudio(file, reopen) {
-    const src = source(file, reopen), w = await wavInfo(file, src);
-    if (!w) {   // mp3, m4a, flac, ogg: decoded whole at 16 kHz by the browser
+    const src = source(file, reopen), w = await wavInfo(file, src), m = w ? null : await mp3Info(file, src);
+    if (!w && !m) {   // m4a, flac, ogg: decoded whole at 16 kHz by the browser
       const ab = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(await src.bytes());
       const x = new Float32Array(ab.length);
       for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += d[i] / ab.numberOfChannels; }
@@ -73,36 +117,65 @@
         peaks: async () => peaksOf(x),
       };
     }
-    const length = Math.floor((w.frames * RATE) / w.rate);
-    async function raw(f0, n) {   // n source frames from frame f0, mono
-      f0 = Math.max(0, f0); n = Math.max(0, Math.min(n, w.frames - f0));
-      const buf = await src.bytes(w.data + f0 * w.frame, w.data + (f0 + n) * w.frame);
-      return toMono(buf, w, n);
+    let raw, frames, rate, step;   // raw(f0, n): n of the file's own samples from sample f0, mono
+    if (w) {
+      frames = w.frames; rate = w.rate; step = Math.floor(PIECE / w.frame);
+      raw = async (f0, n) => {
+        f0 = Math.max(0, f0); n = Math.max(0, Math.min(n, w.frames - f0));
+        const buf = await src.bytes(w.data + f0 * w.frame, w.data + (f0 + n) * w.frame);
+        return toMono(buf, w, n);
+      };
+    } else {
+      frames = m.frames; rate = m.rate; step = BLOCK * m.spf;
+      const cache = new Map(), count = m.at.length, per = BLOCK * m.spf;
+      const block = (k) => {   // the samples of the frames [k BLOCK, (k + 1) BLOCK), as the decoder gives them, mono
+        if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return v; }
+        const v = (async () => {
+          const fa = Math.max(0, k * BLOCK - LEAD), fz = Math.min(count, (k + 1) * BLOCK), fb = Math.min(count, fz + 1);
+          const ab = await new OfflineAudioContext(1, 1, m.rate).decodeAudioData(await src.bytes(m.at[fa], fb < count ? m.at[fb] : m.end));
+          const lead = (k * BLOCK - fa) * m.spf, x = new Float32Array((fz - k * BLOCK) * m.spf), ch = ab.numberOfChannels;
+          for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c), n = Math.min(x.length, d.length - lead); for (let i = 0; i < n; i++) x[i] += d[lead + i] / ch; }
+          return x;
+        })();
+        v.catch(() => cache.delete(k));
+        cache.set(k, v); if (cache.size > 4) cache.delete(cache.keys().next().value);
+        return v;
+      };
+      raw = async (f0, n) => {
+        f0 = Math.max(0, f0); n = Math.max(0, Math.min(n, m.frames - f0));
+        const out = new Float32Array(n);
+        for (let i = 0; i < n; ) {
+          const s = f0 + i + m.skip, k = Math.floor(s / per), x = await block(k), o = s - k * per, c = Math.min(n - i, x.length - o);
+          if (c <= 0) break;
+          out.set(x.subarray(o, o + c), i); i += c;
+        }
+        return out;
+      };
     }
+    const length = Math.floor((frames * RATE) / rate);
     async function read(a, n) {
       a = Math.max(0, a); n = Math.max(0, Math.min(n, length - a)); if (!n) return new Float32Array(0);
-      if (w.rate === RATE) return raw(a, n);
+      if (rate === RATE) return raw(a, n);
       const pad = 160, a0 = Math.max(0, a - pad), lead = a - a0;   // 10 ms on each side keeps the resampler's edges out
-      const s0 = Math.floor((a0 * w.rate) / RATE), off = a0 / RATE - s0 / w.rate;
-      const src = await raw(s0, Math.ceil(((n + lead + 2 * pad) * w.rate) / RATE) + 2);
-      if (!src.length) return new Float32Array(n);
-      const ctx = new OfflineAudioContext(1, n + lead + pad, RATE), b = ctx.createBuffer(1, src.length, w.rate);
-      b.copyToChannel(src, 0);
+      const s0 = Math.floor((a0 * rate) / RATE), off = a0 / RATE - s0 / rate;
+      const x = await raw(s0, Math.ceil(((n + lead + 2 * pad) * rate) / RATE) + 2);
+      if (!x.length) return new Float32Array(n);
+      const ctx = new OfflineAudioContext(1, n + lead + pad, RATE), b = ctx.createBuffer(1, x.length, rate);
+      b.copyToChannel(x, 0);
       const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0, off);
       const out = await ctx.startRendering();
       return out.getChannelData(0).slice(lead, lead + n);
     }
-    async function peaks(onProgress) {   // from the WAV's own samples, 5 ms each
-      const per = w.rate * 0.005, bins = Math.ceil(w.frames / per), mn = new Float32Array(bins), mx = new Float32Array(bins);
-      const step = Math.floor(PIECE / w.frame);
-      for (let f = 0; f < w.frames; f += step) {
+    async function peaks(onProgress) {   // from the file's own samples, 5 ms each
+      const per = rate * 0.005, bins = Math.ceil(frames / per), mn = new Float32Array(bins), mx = new Float32Array(bins);
+      for (let f = 0; f < frames; f += step) {
         const x = await raw(f, step);
         for (let i = 0; i < x.length; i++) { const k = Math.floor((f + i) / per), v = x[i]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
-        if (onProgress) onProgress(Math.min(1, (f + step) / w.frames));
+        if (onProgress) onProgress(Math.min(1, (f + step) / frames));
       }
       return { min: mn, max: mx, ms: 5 };
     }
-    return { duration: w.frames / w.rate, length, read, peaks, wav: w };
+    return { duration: frames / rate, length, read, peaks, raw, rate, wav: w || undefined, mp3: m ? { frames: m.at.length, skip: m.skip } : undefined };
   }
 
   function peaksOf(x) {

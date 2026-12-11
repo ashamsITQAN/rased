@@ -72,6 +72,6 @@
     for (let q = header ? o + h.size : o; ; ) { const x = head(b, q); if (!x || !same(x, h) || q + x.size > b.length) break; kinds.add(x.bi); q += x.size; }
     return { header, vbr: kinds.size > 1 };
   }
-  const api = { fix, probe };
+  const api = { fix, probe, head };   // head: one frame header, for audio.js reading an MP3 frame by frame
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Mp3Header = api;
 })(typeof self !== "undefined" ? self : this);

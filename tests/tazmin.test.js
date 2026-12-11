@@ -221,14 +221,6 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   if (g.reading !== 2 || !g.back_from || g.back_from.word !== "b") fails.push("munajjam readings: the sentence's copy of the word was not marked");
   if (d.ayahs[0].words[2].reading != null) fails.push("munajjam readings: changed the doc it was given");
 }
-// the reciter from the mushaf's folder (Ahmad, 11 Dec), the folders of the drive he times from
-{
-  const mj = require("../munajjam.js"), R = {
-    "مصحف القارئ بدر التركي خام - سور": "بدر التركي", "مصحف القارىء بدر التركي - سور WAV": "بدر التركي",
-    "01 - المصحف المرتل للقارئ بدر بن محمد التركي": "بدر بن محمد التركي", "09 - المصحف المرتل للقارئ عبدالرحمن السويد": "عبدالرحمن السويد",
-    "مصحف عبدالله السحيباني": "عبدالله السحيباني", "Abdul_Basit_Murattal": "Abdul Basit Murattal", "128": "", "mp3": "", "mp3_FX": "" };
-  for (const [k, v] of Object.entries(R)) if (mj.reciterOf(k) !== v) fails.push("munajjam reciterOf «" + k + "»: «" + mj.reciterOf(k) + "»");
-}
 console.log(`tazmin: ${checked} cases with the engine's spans; ${correct} correct recitations, none going back` + (fails.length ? ` — ${fails.length} failures` : ""));
 fails.slice(0, 20).forEach((x) => console.log("  " + x));
 if (!checked || fails.length) process.exit(1);

@@ -531,18 +531,6 @@
     out.hand_spans = spans.map((x) => x.slice());
     return out;
   }
-  /* reciterOf(folder): the reciter's name in the name of a mushaf's folder (Ahmad, 11 Dec: «طريقة لاكتشاف اسم المصحف من
-     المجلد… بحيث يكون اسم قارئ»): what follows القارئ / القارىء / للقارئ up to a " - ", else the whole name, without the
-     words that tell the kind of copy (مصحف، المرتل، خام، سور، WAV…) and the numbers. "" when nothing is left (a folder
-     named 128 or mp3): the name is then asked for. «مصحف القارئ بدر التركي خام - سور» → «بدر التركي». */
-  const COPY_WORDS = new Set(["مصحف", "المصحف", "المرتل", "مرتل", "المجود", "مجود", "المعلم", "خام", "سور", "السور", "أحزاب", "احزاب", "الأحزاب", "أجزاء", "اجزاء", "الأجزاء", "كامل", "wav", "mp3", "flac", "m4a", "ogg", "fx", "-", "–"]);
-  function reciterOf(folder) {
-    let t = String(folder || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
-    const m = t.match(/(?:^|\s)(?:لل|ال)قار(?:ئ|ىء|يء)\s+(.+)$/);
-    if (m) t = m[1].split(/\s[-–]\s/)[0];
-    const kept = t.split(" ").filter((w) => !COPY_WORDS.has(w.toLowerCase()) && !/^[\d٠-٩.\-–]+$/.test(w) && !/^\d+k(bps)?$/i.test(w));
-    return /[A-Za-zء-ي]/.test(kept.join("")) ? kept.join(" ") : "";
-  }
-  const api = { readings, reciterOf, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);
