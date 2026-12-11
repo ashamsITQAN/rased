@@ -448,16 +448,20 @@
         const f = await o.repeat(base, x, t0, qs, restart ? { ayah_number: restart.ayah, word_index: restart.index } : null);
         if (!f) throw new Error("لم يجد النموذج هذه الكلمات في هذا المقطع" + (restart ? " (ربما الكلمة التي بعدها مُعادة: اختر كلمة أقدم أو «اختر آليًا»)" : ""));
         push(true);
-        S.doc = Munajjam.repeatWords(base, x, f.seq, f.times, qs, { next: f.next, by: "hand", sil: S.sil });
+        S.doc = Munajjam.repeatWords(base, x, f.seq, f.times, qs, { next: f.next, by: "hand", sil: S.sil, replace: f.replace });
         const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc); S.T.groups = G0;   // the sentences as the reviewer has them, split below
         const XW = items("words").find((w) => w.ayah === X.ayah && w.index === X.index && !w.rep && Math.abs(w.start - X.start) < 0.05);
         // the going back begins where its first word now does: where the voice came back (repeatWords, opt.sil)
         const RW = items("words").find((w) => w.rep && w.ayah === f.seq[0].ayah_number && w.index === f.seq[0].word_index && Math.abs(w.end - f.times[0][1]) < 0.002);
         const G = items("groups"), gi = G.findIndex((g) => X.start >= g.start - 1e-6 && X.start < g.end);
         let ni = -1;
-        if (redo) {   // the sentence of the going back stays, begun where its first word now begins, gone back to it
+        if (redo || f.replace) {   // the sentence of the going back stays, begun where its first word now begins, gone back to
+          // it; the sentence before ends where the silence begins (al-Baqara 261: the end of «سَنَابِلَ» was in the going back)
           const k = G.findIndex((g) => X.start >= g.start - 0.06 && X.start < g.end);
-          if (k >= 0) { Object.assign(G[k], { start: Math.min(G[k].start, RW ? RW.start : f.times[0][0]), rep: true, at: f.seq[0] }); ni = k; }
+          if (k >= 0) {
+            Object.assign(G[k], { start: RW ? RW.start : f.times[0][0], rep: true, at: f.seq[0] }); ni = k;
+            if (k > 0 && G[k - 1].end >= X.start - 0.15 && G[k - 1].end < qs) G[k - 1].end = qs;
+          }
         } else if (gi >= 0 && XW) { const g = G[gi], b = Object.assign({}, g, { start: RW ? RW.start : f.times[0][0], rep: true, at: f.seq[0] }); g.end = XW.end; G.splice(gi + 1, 0, b); ni = gi + 1; }
         // a going back the model caught late, right after these words: one going back with them (at-Tawba 94)
         const lastEnd = f.times[f.times.length - 1][1], nb = ni >= 0 && G[ni + 1];

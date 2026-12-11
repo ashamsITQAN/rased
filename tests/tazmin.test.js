@@ -78,6 +78,12 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const dR = mj.repeatWords(d5, { ayah_number: 2, word_index: 1, start: r5.start }, [{ ayah_number: 1, word_index: 2, word: w1.word }, { ayah_number: 2, word_index: 1, word: r5.word }], [[9.2, 9.35], [9.35, 9.5]], r5.start, { sil: mj.silences(lv4) });
   const wR = [].concat(...dR.ayahs.map((a) => a.words)).filter((w) => w.is_repetition).sort((p, q) => p.start - q.start).map((w) => w.ayah_number + ":" + w.word_index + "@" + w.start + "-" + w.end).join(" ");
   if (wR !== "1:2@9.2-9.35 2:1@9.35-9.5") fails.push("munajjam going back chosen again in the word read again: " + wR);
+  // the same with a silence inside it, the word not read before the silence (Yahfadh al-Shinqiti, al-Baqara 261): its time
+  // before the silence is the end of the word before it, which ends at the silence; the going back begins after it
+  const d5c = JSON.parse(JSON.stringify(d5)); d5c.ayahs[1].words.find((w) => w.is_repetition).start = 8.8;   // read again with no stop before it
+  const dS = mj.repeatWords(d5c, { ayah_number: 2, word_index: 1, start: 8.8 }, [{ ayah_number: 1, word_index: 2, word: w1.word }, { ayah_number: 2, word_index: 1, word: r5.word }], [[9.38, 9.44], [9.44, 9.5]], 9.3, { replace: true });
+  const wS = [].concat(...dS.ayahs.map((a) => a.words)).filter((w) => w.start >= 8).sort((p, q) => p.start - q.start).map((w) => (w.is_repetition ? "R" : "") + w.ayah_number + ":" + w.word_index + "@" + w.start + "-" + w.end).join(" ");
+  if (wS !== "2:1@8.2-9.3 R1:2@9.38-9.44 R2:1@9.44-9.5") fails.push("munajjam going back after a silence inside the word read again: " + wS);
   // the timing head on the stretch began it after the voice came back (az-Zumar 71, Ahmad: 0.04-0.28 s late in Badr's
   // Ghafir): it begins where the sound does, by the tool and in the review screen; a second pass moves nothing; a going back
   // the tool added leaves the file the tool's

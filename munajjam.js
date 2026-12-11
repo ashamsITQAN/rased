@@ -439,9 +439,16 @@
     // a word read again that held a whole going back, the going back begun where it begins (Badr al-Turki, al-Baqara 266:
     // «الْأَنْهَارُ» read again over the voice of «تَجْرِي مِن تَحْتِهَا الْأَنْهَارُ», Ahmad): these words are what it held,
     // and it goes. Kept, it stood at the going back's start over the first word's voice, with its own name.
-    const whole = !!e.is_repetition && quietStart <= e.start + 0.02;
-    if (whole) A.words.splice(A.words.indexOf(e), 1);
-    else e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
+    // opt.replace: the same with a silence inside it, where the word was not read before the silence (Yahfadh al-Shinqiti,
+    // al-Baqara 261: «حَبَّةٍ» read again from just after «سَنَابِلَ», the silence inside it, then «كَمَثَلِ حَبَّةٍ»): its
+    // time before the silence is the end of the word read before it, which then ends at the silence
+    const whole = !!e.is_repetition && (!!opt.replace || quietStart <= e.start + 0.02);
+    if (whole) {
+      const flat = [].concat(...out.ayahs.map((a) => a.words)).filter((w) => w.start != null && w !== e).sort((p, q) => p.start - q.start);
+      const pv = flat.filter((w) => w.start < e.start).pop();
+      if (pv && quietStart > e.start + 0.02 && e.start - pv.end < 0.15) pv.end = r(quietStart);
+      A.words.splice(A.words.indexOf(e), 1);
+    } else e.end = r(Math.max(e.start + 0.02, Math.min(e.end, quietStart)));
     const added = seq.map((w, j) => {
       const B = ayah(w.ayah_number); if (!B) return null;
       const n = { word: w.word, start: r(times[j][0]), end: r(times[j][1]), ayah_number: w.ayah_number, confidence: null, word_index: w.word_index, is_repetition: true };

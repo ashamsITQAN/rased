@@ -7,8 +7,8 @@
 <script src="quranlab-key.js"></script>
 <script src="align.js?v=9"></script>
 <script src="audio.js?v=8"></script>
-<script src="munajjam.js?v=14"></script>
-<script src="editor.js?v=15"></script>
+<script src="munajjam.js?v=15"></script>
+<script src="editor.js?v=16"></script>
 <script src="review.js?v=8"></script>
 <script src="mp3header.js?v=8"></script>
 <style>
@@ -310,7 +310,9 @@ const STAGES = [
   { key: "recheck", v: 1, name: "مراجعة الإعادات" },
   // 2: a place to listen to at an ayah's first word, with no going back, is the stop at the ayah's end (an-Nisa 74, Ahmad)
   // 3: the going back the timing head fits best, without the measure of lengths (al-Anfal 26, Ahmad)
-  { key: "auto", v: 3, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
+  // 4: a silence inside a word read again (Yahfadh al-Shinqiti, al-Baqara 261, Ahmad): its going back is found, with the
+  // words after it, and the word goes when it was not read before the silence; until then it stayed a place to listen to
+  { key: "auto", v: 4, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
   // the words at every stop from the sound again, the goings back added by the two stages before too: they began 0.04-0.28 s
   // after the voice came back (Ahmad, 10 Dec, az-Zumar 71); with no model, so the files already timed take it at once
   { key: "edges", v: 1, name: "بدايات الإعادات من الصوت" },
@@ -626,7 +628,10 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   const tx = (w) => w.ayah_number * 10000 + w.word_index;
   const before = flat.slice(0, xi).filter((w) => !w.is_repetition && !fx(w) && (!x.is_repetition || tx(w) < tx(x))).slice(-15).concat([x]);
   let e = before.length - 1, t1 = x.end, follow = null;
-  if (nx && nx.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
+  // the word after already read again: the model caught this going back late (at-Tawba 94), so it ends before that word;
+  // but X itself read again is inside a going back already there, and the words after it go on with it (Yahfadh
+  // al-Shinqiti, al-Baqara 261: «حَبَّةٍ أَنبَتَتْ سَبْعَ سَنَابِلَ» read again, a silence inside «حَبَّةٍ»)
+  if (nx && nx.is_repetition && !x.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
   else if (nx) { follow = nx; t1 = nx.end; }
   if (e < 0 || t1 - t0 < 0.1) return null;
   let js = []; for (let j = 0; j <= e; j++) js.push(j);
@@ -642,7 +647,11 @@ async function findRepeat(doc, file, X, t0, qs, restart, audio) {
   if (bS < 0) return null;
   const tm = res[bS].times, n = seqs[bS].length;
   const all = js.map((j, k) => ({ word: before[j].word, n: seqs[k].length, score: Math.round(res[k].score), len: +len[k].toFixed(2), aligned: ok(k) ? +(res[k].times[seqs[k].length - 1][1] - t0).toFixed(2) : null }));
-  return { all, stretch: +stretch.toFixed(2), seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0] };
+  // X read again with a silence inside it: whether X was read before the silence (the going back went back twice) or that
+  // time is the end of the word before, the going back begun after the silence (Yahfadh al-Shinqiti, al-Baqara 261):
+  // heardTwice tells, as for a word read once; replace says X's reading goes (Munajjam.repeatWords opt.replace)
+  const replace = !!x.is_repetition && (qs <= x.start + 0.02 || !(await heardTwice(doc, file, audio, Object.assign({}, x, { quiet: [qs, t0] }))));
+  return { all, stretch: +stretch.toFixed(2), seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0], replace };
 }
 /* recheckBacks: a second look at every going back the timing found (Ahmad, 10 Dec, at-Tawba: the timing head went back at
    2-3 where the sheikh did not, and to تُرَدُّونَ at 94 where he went back to ثُمَّ). For each sentence that begins with
@@ -730,7 +739,7 @@ async function autoRepeats(doc, getFile, sil, audio, onStep) {
       const self = f && f.byScore.ayah_number === d.ayah_number && f.byScore.word_index === d.word_index;
       // read again from the word itself is either the word read once, the silence its own (a held letter), or the word read
       // whole and then again (Badr al-Turki, al-An'am 6, 99, 130, Ahmad: «إعادة واضحة»): heardTwice tells which
-      if (f && (!self || await heardTwice(doc, file, audio, d))) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto" });
+      if (f && (!self || await heardTwice(doc, file, audio, d))) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto", replace: f.replace });
       // at an ayah's first word: the stop at the ayah's end (an-Nisa 74); elsewhere the silence is the word's own
       else if (f) doc = Munajjam.ayahStop(doc, d, sil) || Munajjam.noGoingBack(doc, d);
     } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
