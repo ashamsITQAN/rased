@@ -10,7 +10,7 @@
 (function (root) {
   "use strict";
   const s3 = (ms) => (ms == null ? null : Math.round(ms) / 1000);
-  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true. word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (Rased, https://github.com/ashamsITQAN/rased).";
+  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true, and every entry has reading, which time this word is read (1 the first). The first word of a going back has back_from, the word read just before it (where the reader went back from). word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (Rased, https://github.com/ashamsITQAN/rased). The model and its reference are Hafs an Asim: riwayah says the reading the words were aligned as, not one detected in the audio.";
 
   /* cutSeq(items, dur, mode, lead): sets cut_start and cut_end (seconds) on items { start, end } in time order. Before the
      first item the silence runs from the file's start, after the last to the file's end (all of it with reverb). Two items
@@ -457,6 +457,30 @@
      word_index, word, start, end, is_repetition }; the ayat they touch take their span from their words again, and the
      sentence that began at t0 begins a going back only if the first of them is read again. The sentences are made again by
      regroup. Returns null, changing nothing, when the words read for the first time would not be the same ones. */
+  /* readings(doc): a copy with, on every word (in the ayahs and in the sentences), reading: which time this word is read, 1
+     the first, in time order; and on the first word of a going back, back_from { ayah_number, word_index, word }: the word
+     read just before it. A going back is a word that does not come after the one read before it in the mushaf (the same word
+     again, or one before it). Asked by a member of Itqan's community (Ahmad, 11 Dec): a reader of the file who highlights
+     or cuts need not count the copies of a word itself. As right as the timing is: a going back timed at the wrong place
+     carries these at the wrong place too. */
+  function readings(doc) {
+    const out = JSON.parse(JSON.stringify(doc)), all = [];
+    out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null) all.push(w); }));
+    all.sort((p, q) => p.start - q.start || (p.end - q.end));
+    const n = new Map(), mark = new Map(), ord = (w) => w.ayah_number * 10000 + w.word_index, k = (w) => w.ayah_number + ":" + w.word_index;
+    let prev = null;
+    all.forEach((w) => {
+      // the opening letters are one word timed letter by letter (الم: three entries of 1:1): one reading
+      if (prev && k(prev) === k(w) && !w.is_repetition) { w.reading = prev.reading; delete w.back_from; mark.set(k(w) + "@" + w.start, w); prev = w; return; }
+      const r = (n.get(k(w)) || 0) + 1; n.set(k(w), r); w.reading = r;
+      if (prev && ord(w) <= ord(prev)) w.back_from = { ayah_number: prev.ayah_number, word_index: prev.word_index, word: prev.word }; else delete w.back_from;
+      mark.set(k(w) + "@" + w.start, w); prev = w;
+    });
+    (out.breath_groups || []).forEach((g) => (g.words || []).forEach((w) => { const m = mark.get(k(w) + "@" + w.start); if (!m) return;
+      w.reading = m.reading; if (m.back_from) w.back_from = m.back_from; else delete w.back_from; }));
+    out.word_segmentation = WORD_SEGMENTATION;
+    return out;
+  }
   function replaceStretch(doc, t0, t1, words) {
     const out = JSON.parse(JSON.stringify(doc)), r = (v) => Math.round(v * 1000) / 1000, inS = (w) => w.start != null && w.start >= t0 - 0.02 && w.start < t1;
     const key = (w) => w.ayah_number + ":" + w.word_index, had = [];
@@ -519,6 +543,6 @@
     const kept = t.split(" ").filter((w) => !COPY_WORDS.has(w.toLowerCase()) && !/^[\d٠-٩.\-–]+$/.test(w) && !/^\d+k(bps)?$/i.test(w));
     return /[A-Za-zء-ي]/.test(kept.join("")) ? kept.join(" ") : "";
   }
-  const api = { reciterOf, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { readings, reciterOf, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

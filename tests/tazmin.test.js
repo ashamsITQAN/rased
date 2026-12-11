@@ -210,6 +210,17 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const got = tz.spoken(tz.take(h, P, st, { start: from, last: true, width: 1e9, back: 2 }).visits, st, pw).words.map((w) => w.word + (w.back ? "↺" : "")).join(",");
   if (got !== "1↺,2") fails.push("align: a later take could not go back past its start: " + got);
 }
+// reading and back_from on every word as the file is written (a question from Itqan's community, Ahmad, 11 Dec)
+{
+  const mj = require("../munajjam.js");
+  const d = { ayahs: [{ ayah_number: 1, words: [W(1, 1, "a", 0, 1), W(1, 2, "b", 1, 2), W(1, 1, "a", 3, 4, true), W(1, 2, "b", 4, 5, true)] }, { ayah_number: 2, words: [W(2, 1, "c", 5, 6)] }],
+    breath_groups: [{ words: [W(1, 1, "a", 0, 1), W(1, 2, "b", 1, 2)] }, { words: [W(1, 1, "a", 3, 4, true), W(1, 2, "b", 4, 5, true), W(2, 1, "c", 5, 6)] }] };
+  const r = mj.readings(d), ws = r.ayahs[0].words.concat(r.ayahs[1].words);
+  const got = ws.map((w) => w.word + w.reading + (w.back_from ? "<" + w.back_from.word : "")).join(" "), g = r.breath_groups[1].words[0];
+  if (got !== "a1 b1 a2<b b2 c1") fails.push("munajjam readings: " + got);
+  if (g.reading !== 2 || !g.back_from || g.back_from.word !== "b") fails.push("munajjam readings: the sentence's copy of the word was not marked");
+  if (d.ayahs[0].words[2].reading != null) fails.push("munajjam readings: changed the doc it was given");
+}
 // the reciter from the mushaf's folder (Ahmad, 11 Dec), the folders of the drive he times from
 {
   const mj = require("../munajjam.js"), R = {

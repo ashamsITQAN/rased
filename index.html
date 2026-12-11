@@ -7,7 +7,7 @@
 <script src="quranlab-key.js"></script>
 <script src="align.js?v=9"></script>
 <script src="audio.js?v=7"></script>
-<script src="munajjam.js?v=8"></script>
+<script src="munajjam.js?v=9"></script>
 <script src="editor.js?v=10"></script>
 <script src="review.js?v=8"></script>
 <script src="mp3header.js?v=7"></script>
@@ -111,7 +111,7 @@
   <header class="top">
     <h1>راصد <span class="hint">تزمين التلاوات</span></h1>
     <details class="about"><summary>ما هذه الأداة؟</summary>
-      <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
+      <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف: كل كلمة برقم قراءتها (reading)، وأول كلمة في الرجوع بالكلمة التي رجع منها (back_from). يزمّن رواية حفص عن عاصم وحدها، لأن نموذج Quran Lab ومرجع وحداته عليها؛ وتلاوة برواية أخرى تُطابَق على وحدات حفص فلا تُوثق أزمنتها. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
       <p class="lead">مراحل كل سورة بالترتيب: أزمنة الكلمات، ثم الجمل والقص، ثم مراجعة الإعادات، ثم الإعادات التي فاتت النموذج. كل ملف يحفظ المراحل التي مرّ بها، فإذا أُضيفت مرحلة أو تحسّنت أُكملت وحدها حين تفتح المجلد، والمواضع التي عدّلتها بيدك تبقى كما تركتها.</p>
     </details>
   </header>
@@ -563,7 +563,7 @@ async function runQueue(onlyOld) {
         await keepOld(out, outFile(q.surah), old);
         if ((old.hand_spans || []).length) { const st = doc.stages; doc2 = Munajjam.keepHand(doc, old, old.hand_spans); doc2.stages = st; }
       }
-      const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(JSON.stringify(doc2, null, 1)); await w.close();
+      const fh = await out.getFileHandle(outFile(q.surah), { create: true }), w = await fh.createWritable(); await w.write(fileText(doc2)); await w.close();
       q.state = "done"; q.redo = false; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
     } catch (e) { console.error(e); const was = q.finishing ? "old" : "wait"; q.finishing = false; if (e.code === "cancelled") { q.state = was; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
@@ -586,7 +586,7 @@ async function finishFile(q, out, o) {
   if (q.opening && (doc.stages || {}).words === 2) doc.stages = Object.assign({}, doc.stages, { words: 3 });   // no isti'adha in it (istiadhaIn)
   const nd = await finishStages(doc, Math.max(1, q.from || 1), () => q.h.getFile(), audio, sil, o.pauseMs, step);
   await keepOld(out, outFile(q.surah), doc);
-  const w = await fh.createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
+  const w = await fh.createWritable(); await w.write(fileText(nd)); await w.close();
   return nd;
 }
 async function keepOld(out, nm, doc) {
@@ -596,7 +596,7 @@ async function keepOld(out, nm, doc) {
 }
 async function review(q) {
   const out = await outDir(false), fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text()), file = await q.h.getFile();
-  openEditor(doc, file, async (d) => { const w = await fh.createWritable(); await w.write(JSON.stringify(d, null, 1)); await w.close(); });
+  openEditor(doc, file, async (d) => { const w = await fh.createWritable(); await w.write(fileText(d)); await w.close(); });
 }
 /* alignRepeat: the times of words read again (a going back), from the stretch t0-t1 seconds alone: the timing head over that
    audio, and step 10 of the engine with those words as the reading (align.js, no going back inside). seq [{ ayah_number,
@@ -819,6 +819,8 @@ async function missedBacks(doc, file, sil, audio, onStep) {
   }
   return added ? Munajjam.regroup(doc, sil) : doc;
 }
+// a timing file as it is written: every word with its reading and the first word of a going back with back_from (Munajjam.readings)
+const fileText = (d) => JSON.stringify(Munajjam.readings(d), null, 1);
 /* takeCuts(audio, fromS): where timeFile cut the audio into takes, in seconds, by its own rule (the quietest 100 ms within
    30 s of every 5 minutes), for a file timed before it kept them (take_cuts). */
 async function takeCuts(audio, fromS) {
@@ -956,7 +958,7 @@ async function recutAll() {
       // every stage after the words again, with the shortest pause set now (at-Tawba at 1 s, Ahmad), a file edited by hand too
       const nd = await finishStages(doc, 1, () => ah.getFile(), audio, sil, opts().pauseMs, (t) => say("إعادة الحساب " + AR(i + 1) + " من " + AR(names.length) + ": " + nm + " — " + t));
       await keepOld(od, nm, doc);
-      const w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(nd, null, 1)); await w.close();
+      const w = await (await od.getFileHandle(nm, { create: true })).createWritable(); await w.write(fileText(nd)); await w.close();
       done += 1;
       const q = queue.find((x) => x.name === doc.audio_file); if (q) { if (q.state === "old") q.state = "had"; q.note = "✓ أُعيد حسابها: " + AR(doc.total_breath_groups) + " جملة ← " + AR(nd.total_breath_groups); paintQueue(); }
     }
@@ -992,7 +994,7 @@ async function one() {
     eta(); const ticker = setInterval(eta, 5000);
     const doc = await timeFile(file, surah, opts(), (t, p) => { say(t); prog("#prog", p); }).finally(() => clearInterval(ticker));
     ran.audio += len; ran.secs += (performance.now() - t0) / 1000;
-    const name = outFile(surah), save = async (d) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: "application/json" })); a.download = name; a.click(); };
+    const name = outFile(surah), save = async (d) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([fileText(d)], { type: "application/json" })); a.download = name; a.click(); };
     await save(doc); window.__lastDoc = doc;
     say("تمّ في " + AR(Math.round((performance.now() - t0) / 1000)) + " ثانية، ونُزّل الملف " + name + ". راجعه أدناه، و«احفظ» ينزّل نسخة معدّلة.");
     openEditor(doc, file, save);
@@ -1005,7 +1007,7 @@ async function openForReview() {
     const doc = JSON.parse(await (await jh.getFile()).text());
     if (doc.time_unit && doc.time_unit !== "second") { say("وحدة الزمن في الملف ليست الثانية."); return; }
     const [ah] = await window.showOpenFilePicker({ types: [{ description: "صوت التلاوة", accept: { "audio/*": [".wav", ".mp3", ".m4a", ".flac", ".ogg"] } }] });
-    openEditor(doc, await ah.getFile(), async (d) => { const w = await jh.createWritable(); await w.write(JSON.stringify(d, null, 1)); await w.close(); });
+    openEditor(doc, await ah.getFile(), async (d) => { const w = await jh.createWritable(); await w.write(fileText(d)); await w.close(); });
   } catch (e) { if (e.name !== "AbortError") say("تعذّر فتح الملف: " + e.message); }
 }
 $("#hdr").onclick = addHeaders;

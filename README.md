@@ -14,6 +14,15 @@
 
 المخرج ملف JSON لكل سورة بصيغة «منجم» (`breath_groups` و`ayahs` و`words` و`is_repetition`)، يعرضه تطبيق [مبين](https://mobin.app/).
 
+### صيغة الملف: الكلمة المعادة والرواية
+- **الكلمة المعادة** لها سجلّ مستقل في كل مرة تُقرأ، مرتّبة بالزمن. وفي كل سجلّ:
+  - `is_repetition`: قيمته `false` في القراءة الأولى، و`true` فيما بعدها.
+  - `reading`: رقم القراءة (١ للأولى).
+  - `back_from`: الكلمة التي قُرئت قبلها مباشرة، وهو في أول كلمة من كل رجوع فقط. أي من أين رجع القارئ.
+
+  والحقول نفسها في نسخة الكلمة داخل `breath_groups`. فمن يظلّل أو يقص يأخذ `reading` ١ للكلمة، أو يمشي مع الزمن. ولا يحتاج أن يعدّ النسخ بنفسه. وهذه الحقول صحيحة بقدر صحة التزمين: رجوع زُمّن في غير مكانه يحملها في غير مكانها.
+- **الرواية**: نموذج Quran Lab ومرجع وحداته الصوتية على رواية حفص عن عاصم، وعدّ الآي الكوفي. فالحقل `riwayah` يقول الرواية التي طوبقت عليها الكلمات، ولا يكتشف رواية التلاوة من الصوت. وتلاوة برواية أخرى، كورش، تُطابَق على وحدات حفص فلا تُوثق أزمنتها. تزمين رواية أخرى يحتاج من Quran Lab نموذجًا يسمعها ومرجع وحداتها، ونصّها وعدّ آيها.
+
 ## التشغيل
 1. ثبّت [Python 3](https://www.python.org/)، واستعمل Chrome أو Edge على الحاسب.
 2. انسخ `quranlab-key.example.js` إلى `quranlab-key.js`، وضع فيه مفتاح Quran Lab للويب. هذا الملف لا يُرفع إلى المستودع.
@@ -30,4 +39,4 @@ node tests/tazmin.test.js
 
 ---
 
-**Rased** times Quran recitations locally (ayah, breath group and word), with Quran Lab TajweedFormer's timing head and its documented engine. It records the reciter's goings back and stops, fills the gaps inside a breath group, reviews the recitation with the documented engine, and gives a waveform editor with three separate rows. A detailed article (Arabic): https://claude.ai/artifact/DNxMkzaVAoroLEdzPqXTny. Run `python serve.py 8771` and open http://localhost:8771/ in Chrome or Edge, with your Quran Lab web key in `quranlab-key.js` (git-ignored).
+**Rased** times Quran recitations locally (ayah, breath group and word), with Quran Lab TajweedFormer's timing head and its documented engine. It records the reciter's goings back and stops, fills the gaps inside a breath group, reviews the recitation with the documented engine, and gives a waveform editor with three separate rows. A detailed article (Arabic): https://claude.ai/artifact/DNxMkzaVAoroLEdzPqXTny. Run `python serve.py 8771` and open http://localhost:8771/ in Chrome or Edge, with your Quran Lab web key in `quranlab-key.js` (git-ignored). Each word read again has its own entry with `is_repetition`, `reading` (1 the first) and, on the first word of a going back, `back_from`. Hafs an Asim only: the model and its reference are Hafs, and `riwayah` says the reading the words were aligned as, not one detected in the audio.
