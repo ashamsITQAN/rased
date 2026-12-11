@@ -196,6 +196,10 @@
     out.ayahs.forEach((a) => a.words.forEach((w) => place(w, a.ayah_number)));
     const flat = []; out.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((x, y) => x.start - y.start);
     const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
+    // a sentence left with no word where a reading was taken away (dropWord: its only word, or the time a word held after
+    // the one before it) was that word's alone: it goes with it (Ahmad, al-Anfal 34, an-Nisa 115, al-Anbiya 89)
+    const gone = out.words_dropped || [], hasWord = (g) => flat.some((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end);
+    T = Object.assign({}, T, { groups: T.groups.filter((g) => hasWord(g) || !gone.some((x) => g.start >= x.start - 0.0015 && g.end <= x.end + 0.0015)) });
     out.breath_groups = T.groups.map((g, i) => {
       const ws = flat.filter((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end).map((w) => Object.assign({}, w, { start: r(Math.max(w.start, g.start)), end: r(Math.min(w.end, g.end)) }));
       return { group_index: i + 1, start_time: r(g.start), end_time: r(g.end), duration: r(g.end - g.start), text: ws.length ? ws.map((w) => w.word).join(" ") : g.label, similarity: null, words: ws,

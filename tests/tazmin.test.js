@@ -240,6 +240,10 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   if (!r.doc || r.doc.words_dropped.length !== 1 || d.ayahs[0].words.length !== 9) fails.push("munajjam dropWord: not recorded, or changed the doc it was given");
   if (mj.dropWord(d, { ayah_number: 50, word_index: 10, start: 8 }).doc) fails.push("munajjam dropWord took away a word read only once");
   const h = f && mj.handSpans(d, f); if (!h || !h.length) fails.push("munajjam dropWord: not kept as a change by hand");
+  // a sentence of the taken word alone goes with it (al-Anfal 34: «وَمَا» alone in a sentence of 0.02 s)
+  const one = JSON.parse(JSON.stringify(d)); one.breath_groups = [{ start_time: 0, end_time: 2.98, is_repetition: false }, { start_time: 2.98, end_time: 3, is_repetition: false }, { start_time: 5, end_time: 9, is_repetition: true }];
+  const r1 = mj.dropWord(one, { ayah_number: 50, word_index: 9, start: 2.98 }), f1 = r1.doc && mj.fromTiers(r1.doc, mj.toTiers(r1.doc), 9, null);
+  if (!f1 || f1.breath_groups.length !== 2 || f1.breath_groups.some((g) => !g.words.length)) fails.push("munajjam dropWord left an empty sentence: " + JSON.stringify(f1 && f1.breath_groups.map((g) => g.text)));
   const L = { surah_number: 2, ayahs: [{ ayah_number: 1, start: 0, end: 2, words: [V(1, "الم", 0, 1), V(1, "الم", 1, 2, 1)].map((w) => Object.assign(w, { ayah_number: 1 })) }], breath_groups: [] };
   if (mj.dropWord(L, { ayah_number: 1, word_index: 1, start: 1 }).doc) fails.push("munajjam dropWord took away an opening letter");
 }

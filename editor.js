@@ -490,7 +490,9 @@
       const r = Munajjam.dropWord(Munajjam.fromTiers(S.doc, S.T, S.dur, S.sil), { ayah_number: X.ayah, word_index: X.index, start: X.start });
       if (!r.doc) { status.textContent = "✗ لم تُحذف: " + r.why; return; }
       push(true); S.doc = r.doc;
-      const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc); S.T.groups = G0;
+      const G0 = S.T.groups; S.T = Munajjam.toTiers(S.doc);
+      // a sentence of that word alone goes with it (the others stay as the reviewer has them)
+      S.T.groups = G0.filter((g) => S.T.words.some((w) => (w.start + w.end) / 2 >= g.start && (w.start + w.end) / 2 < g.end) || !(g.start >= X.start - 0.0015 && g.end <= X.end + 0.0015));
       relabel(); S.sel = null; mark(); paintDetail(); status.textContent = "● حُذفت «" + X.label + "» من هذا الموضع (آية " + AR(X.ayah) + ")، لم تُحفظ بعد";
     }
     function mark(redraw = true) { S.dirty = true; status.textContent = "● تعديلات لم تُحفظ"; if (redraw) { draw(); paintList(); } }
