@@ -7,9 +7,11 @@ const fs = require("fs"), path = require("path"), tz = require("../align.js");
 const dir = path.join(__dirname, "fixtures", "engine-vectors"), index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
 const head = (h) => ({ frames: h.frames, classes: h.classes, values: new Float32Array(Uint8Array.from(Buffer.from(h.float32le_base64, "base64")).buffer) });
 const BAR = 1;
-function align(c, src, width, back) {
+function align(c, src, width, back, auto = false) {
   const P = [], pw = []; c.input.units.forEach((u, i) => { if (u !== BAR) { P.push(u); pw.push(c.input.words[i]); } });
-  const { st, unitState } = tz.states(P, pw), r = tz.take(head(src.heads.timing_log_probs), P, st, { start: 0, last: true, width, back });
+  const { st, unitState } = tz.states(P, pw);
+  const rules = auto ? tz.autoRules({ pw, words: Array.from({ length: Math.max(...pw) + 1 }, () => ({ ayah: 1 })) }, unitState) : null;
+  const r = tz.take(head(src.heads.timing_log_probs), P, st, { start: 0, last: true, width, back, rules });
   const at = new Map(r.visits.map((v) => [v[0], v]));
   return { spans: P.map((_, i) => { const v = at.get(unitState[i]); return v ? [i, v[1], v[2]] : [i, -1, -1]; }), backs: tz.spoken(r.visits, st, pw).words.filter((w) => w.back).length };
 }
@@ -20,6 +22,7 @@ for (const f of index.files) {
     const src = c.heads ? c : c.heads_from ? byId.get(c.heads_from) : null; if (!src || !src.heads || !src.heads.timing_log_probs) continue;
     checked += 1;
     [1e9, 24].forEach((w) => { if (JSON.stringify(align(c, src, w, 0).spans) !== JSON.stringify(c.spans)) fails.push(`${c.id}: spans differ (window ${w})`); });
+    if (!c.mutation && align(c, src, 1e9, 12, true).backs) fails.push(c.id + ": false automatic repeat");
     if (!c.mutation) { correct += 1; const b = align(c, src, 1e9, 12).backs; if (b) fails.push(`${c.id}: a correct recitation went back ${b} time(s)`); }
   }
 }

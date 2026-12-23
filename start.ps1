@@ -20,7 +20,7 @@ $missing = @()
 if (-not (Test-Path -LiteralPath $page)) { $missing += "index.html" }
 else {
   $html = [IO.File]::ReadAllText($page, $utf8)
-  foreach ($m in [regex]::Matches($html, '<script src="([\w.-]+\.js)(?:\?[^"]*)?"')) {
+  foreach ($m in [regex]::Matches($html, '<script (?:defer )?src="([\w.-]+\.js)(?:\?[^"]*)?"')) {
     $n = $m.Groups[1].Value
     if ($n -ne "quranlab-key.js" -and -not (Test-Path -LiteralPath (Join-Path $root $n))) { $missing += $n }
   }

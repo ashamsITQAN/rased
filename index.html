@@ -4,1129 +4,489 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>راصد — تزمين التلاوات</title>
-<script src="quranlab-key.js"></script>
-<script src="align.js?v=9"></script>
-<script src="audio.js?v=8"></script>
-<script src="munajjam.js?v=17"></script>
-<script src="editor.js?v=16"></script>
-<script src="review.js?v=8"></script>
-<script src="mp3header.js?v=8"></script>
-<style>
-  :root { --g: #0d6858; --gold: #a17a22; --bg: #f7f5ef; --card: #fff; --ink: #1d2422; --mute: #5d6764; --line: #ddd8cb; --soft: #e6f1ec; --bad: #9b2c2c; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #141917; --card: #1d2422; --ink: #ecefe9; --mute: #a9b3ae; --line: #34403b; --soft: #21352d; --g: #5cc3a6; --gold: #d8b25a; --bad: #f08a8a; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 "Segoe UI", Tahoma, sans-serif; }
-  main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
-  h1 { margin: 0 0 4px; font-size: 26px; color: var(--g); }
-  h2 { margin: 0 0 10px; font-size: 19px; }
-  .lead { margin: 0 0 18px; color: var(--mute); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 18px; }
-  label { display: block; font-weight: 600; margin-bottom: 4px; }
-  [hidden] { display: none !important; }
-  .hint { display: block; font-weight: 400; color: var(--mute); font-size: 13px; }
-  input, select, button { font: inherit; }
-  input[type=number], input[type=text], select, input[type=file] { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
-  .check { display: flex; gap: 8px; align-items: center; font-weight: 600; }
-  button { cursor: pointer; border-radius: 8px; border: 1px solid var(--g); padding: 6px 12px; background: var(--card); color: var(--g); font-weight: 600; }
-  button.main { background: var(--g); color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  #status { margin: 12px 0 0; font-weight: 600; }
-  progress { width: 100%; height: 10px; margin-top: 6px; }
-  .warn { border-inline-start: 5px solid var(--gold); padding: 6px 12px; background: var(--soft); border-radius: 6px; margin: 8px 0; }
-  .warn::before { content: "⚠ "; color: var(--gold); }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
-  th { color: var(--mute); font-weight: 600; font-size: 14px; }
-  .st-done { color: var(--g); } .st-err { color: var(--bad); } .st-run { color: var(--gold); font-weight: 700; }
-  /* the review screen */
-  .ed-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .ed-dirty { font-weight: 700; color: var(--gold); }
-  .ed-bar, .ed-tools, .ed-rows { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .ed-bar { padding: 8px; background: var(--soft); border-radius: 10px; margin-bottom: 8px; }
-  .ed-mid { display: flex; gap: 14px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
-  .ed-bar select { width: auto; }
-  .ed-rows button[aria-checked=true] { background: var(--g); color: #fff; }
-  .ed-tools button[aria-pressed=true] { background: var(--gold); color: #fff; font-weight: 700; border-style: dashed; }
-  .ed-chk { display: inline-flex; gap: 4px; align-items: center; font-weight: 400; margin: 0 6px; }
-  .ed-time { margin-inline-start: auto; direction: ltr; font-variant-numeric: tabular-nums; font-weight: 700; }
-  .ed-canvas { display: block; width: 100%; direction: ltr; border: 1px solid var(--line); border-radius: 8px; outline: none; }
-  .ed-canvas:focus-visible { outline: 3px solid var(--gold); }
-  .ed-wrap { position: relative; }
-  .ed-zoom { position: absolute; top: 48px; left: 6px; display: flex; gap: 4px; align-items: center; direction: rtl; }
-  .ed-zoom button { padding: 1px 9px; font-size: 15px; background: var(--card); opacity: .92; }
-  .ed-zl { font-size: 12px; color: var(--mute); background: var(--card); padding: 1px 6px; border-radius: 6px; }
-  .ed-load { padding: 8px; color: var(--mute); }
-  .ed-detail { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 4px; min-height: 52px; }
-  .ed-detail label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
-  .ed-detail input { width: 110px; direction: ltr; }
-  .ed-lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-  @media (max-width: 800px) { .ed-lower { grid-template-columns: 1fr; } }
-  .ed-dq { display: grid; grid-template-columns: 1fr auto; } .ed-dq .ed-rp-add { border-radius: 0; border-bottom: 1px solid var(--line); }
-  .ed-rp { border: 2px solid var(--gold); border-radius: 8px; padding: 8px 10px; margin: 6px 0; } .ed-rp p { margin: 4px 0; }
-  .ed-rp-words { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-  .ed-track { position: relative; height: 16px; margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); direction: ltr; cursor: pointer; touch-action: none; }
-  .ed-track.off { visibility: hidden; height: 4px; margin: 0; }
-  .ed-thumb { position: absolute; top: 1px; bottom: 1px; border-radius: 7px; background: var(--g); opacity: .75; cursor: grab; }
-  .ed-thumb:active { cursor: grabbing; opacity: 1; }
-  .ed-fold { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; } .ed-fold summary { cursor: pointer; padding: 6px 10px; font-weight: 700; }
-  .ed-fold[open] summary { border-bottom: 1px solid var(--line); } .ed-fold > .hint { margin: 6px 10px; }
-  .ed-dlg { width: min(900px, 94vw); max-height: 86vh; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; background: var(--bg, var(--card)); color: var(--ink); }
-  .ed-dlg::backdrop { background: rgba(0,0,0,.45); } .ed-dlg-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-  .ed-fold h3 { margin: 0; padding: 6px 10px; font-size: 16px; border-bottom: 1px solid var(--line); }
-  .ed-listbar { display: flex; gap: 6px; margin-bottom: 6px; } .ed-listbar button[aria-checked="true"] { outline: 2px solid var(--gold); }
-  .ed-list { position: relative; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-  .ed-text { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--card); }
-  .ed-text-h { color: var(--mute); font-size: 14px; font-weight: 700; margin-bottom: 4px; }
-  .ed-text-b { margin: 0; font-family: "Amiri Quran", "Amiri", "Traditional Arabic", serif; font-size: 27px; line-height: 2.1; }
-  .ed-text-b .w { cursor: pointer; border-radius: 4px; padding: 0 1px; }
-  .ed-text-b .w:hover { background: var(--soft); }
-  .ed-text-b .w.now { background: var(--soft); text-decoration: underline 3px; text-underline-offset: 8px; font-weight: 700; }
-  .ed-text-b .w.fl { text-decoration: underline dashed 2px var(--gold); text-underline-offset: 8px; }
-  .ed-ay { display: grid; grid-template-columns: 70px 1fr 170px; gap: 8px; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink); font-weight: 400; background: var(--card); }
-  .ed-ay .n { font-weight: 700; } .ed-ay .t { direction: ltr; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
-  .ed-ay .tx { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .ed-ay.cur { background: var(--soft); font-weight: 700; } .ed-ay.sel { outline: 2px solid var(--gold); outline-offset: -2px; }
-  .ed-rv { margin: 6px 0 10px; } .ed-rv h3 { margin: 4px 0; font-size: 17px; } .ed-rv .ed-ay { grid-template-columns: 70px 1fr 90px; }
-  .ed-flag { font-weight: 700; border: 1px dashed var(--gold); border-radius: 6px; padding: 2px 8px; }
-  .top { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
-  .about summary { cursor: pointer; color: var(--mute); }
-  .ed-help { margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; } .ed-help summary { cursor: pointer; color: var(--mute); }
-  .ed-help h3 { font-size: 15px; margin: 12px 0 4px; color: var(--g); border-bottom: 1px solid var(--line); padding-bottom: 2px; } .ed-help dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; } .ed-help dt { font-weight: 700; } .ed-help dd { margin: 0; color: var(--mute); }
-  @media (max-width: 640px) { .ed-help dl { grid-template-columns: 1fr; } .ed-help dd { margin-bottom: 6px; } } .src { margin: 24px 0 8px; text-align: center; color: var(--mute); font-size: 13px; } .about[open] { flex-basis: 100%; }
-  button.ghost { border-color: var(--line); color: var(--ink); font-weight: 400; }
-  .qsum { margin: 10px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
-  .qsum .pill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 14px; background: var(--card); cursor: pointer; }
-  .qtools { margin-bottom: 8px; }
-  .checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 24px; } .check .hint { display: inline; }
-  #queue { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-  #queue thead th { position: sticky; top: 0; background: var(--card); }
-  #queue td:nth-child(2), #queue td:nth-child(3), #queue button { white-space: nowrap; }
-  .more { margin-top: 12px; } .more summary { cursor: pointer; font-weight: 600; } .more .row { margin: 8px 0; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  pre { white-space: pre-wrap; direction: ltr; text-align: left; font-size: 12px; }
-</style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d6858' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M3 12h2M7 7v10M11 4v16M15 8v8M19 10v4'/%3E%3C/svg%3E">
+<script>
+  try {
+    var _th = localStorage.getItem("rased.theme");
+    if (_th === "light" || _th === "dark") document.documentElement.setAttribute("data-theme", _th);
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="styles.css?v=5">
+<script defer src="quranlab-key.js"></script>
+<script defer src="shared.js?v=3"></script>
+<script defer src="key-parser.js?v=2"></script>
+<script defer src="tilawa-adapter.js?v=4"></script>
+<script defer src="tasmee-adapter.js?v=3"></script>
+<script defer src="exporter.js?v=6"></script>
+<script defer src="align.js?v=14"></script>
+<script defer src="audio.js?v=10"></script>
+<script defer src="munajjam.js?v=24"></script>
+<script defer src="editor.js?v=25"></script>
+<script defer src="review.js?v=8"></script>
+<script defer src="mp3header.js?v=8"></script>
+<script defer src="engines.js?v=3"></script>
+<script defer src="storage.js?v=5"></script>
+<script defer src="timing.js?v=6"></script>
+<script defer src="pipeline.js?v=7"></script>
+<script defer src="tasmee-ui.js?v=1"></script>
+<script defer src="app.js?v=12"></script>
 </head>
 <body>
 <main>
-  <header class="top">
-    <h1>راصد <span class="hint">تزمين التلاوات</span></h1>
-    <details class="about"><summary>ما هذه الأداة؟</summary>
-      <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف: كل كلمة برقم قراءتها (reading)، وأول كلمة في الرجوع بالكلمة التي رجع منها (back_from). يزمّن رواية حفص عن عاصم وحدها، لأن نموذج Quran Lab ومرجع وحداته عليها؛ وتلاوة برواية أخرى تُطابَق على وحدات حفص فلا تُوثق أزمنتها. يعمل كله على حاسبك: الصوت لا يخرج منه. النموذج (TajweedFormer من Quran Lab) يسمع ويقول متى بدأ كل صوت ومتى انتهى، ولا يحكم على القراءة.</p>
-      <p class="lead">راصد مفتوح المصدر، وهذا مستودعه وفيه آخر نسخة منه وطريقة تشغيله: <a href="https://github.com/ashamsITQAN/rased" target="_blank" rel="noopener" dir="ltr">github.com/ashamsITQAN/rased</a>. رخصته PolyForm Noncommercial 1.0.0: يُستعمل ويُنسخ ويُعدَّل بلا مقابل لغير التجارة، وتبقى مع كل نسخة منه.</p>
-      <p class="lead">مراحل كل سورة بالترتيب: أزمنة الكلمات، ثم الجمل والقص، ثم مراجعة الإعادات، ثم الإعادات التي فاتت النموذج. كل ملف يحفظ المراحل التي مرّ بها، فإذا أُضيفت مرحلة أو تحسّنت أُكملت وحدها حين تفتح المجلد، والمواضع التي عدّلتها بيدك تبقى كما تركتها.</p>
-    </details>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M3 12h2M7 7v10M11 4v16M15 8v8M19 10v4M21 12h0"/>
+        </svg>
+      </div>
+      <div>
+        <h1>راصد</h1>
+        <span class="brand-sub">تزمين ومراجعة التلاوات محليًا</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="keypill" class="key-pill" type="button" title="عرض وإدارة مفتاح Quran Lab في الإعدادات">◐ فحص المفتاح…</button>
+      <button id="tasmeeopen" class="ghost sm" type="button" title="فتح وضع التسميع الحي أو فحص ملف صوتي بمحرّك التسميع">🎙 التسميع</button>
+      <button id="themebtn" class="ghost sm" type="button" title="تبديل المظهر (تلقائي / فاتح / داكن)">◐ تلقائي</button>
+      <button id="aboutbtn" class="ghost sm" type="button" aria-expanded="false" aria-controls="aboutcard">ℹ عن الأداة</button>
+      <button id="setopen" class="ghost sm" type="button">⚙ الإعدادات</button>
+    </div>
   </header>
 
-  <section class="card">
-    <div class="row">
-      <button id="pick" class="main">📁 اختر مجلد المصحف</button>
-      <button id="onepick" class="main">🎵 زمّن ملفًا واحدًا</button>
-      <button id="start" class="main" hidden>▶ ابدأ تزمين المجلد</button><button id="pausebtn" hidden>⏸ إيقاف مؤقت</button><button id="cancel" hidden>✕ إلغاء</button>
-      <button id="qopen" hidden>📋 السور</button>
-      <button id="setopen" class="ghost">⚙ الإعدادات</button>
+  <section id="aboutcard" class="card about-card" hidden>
+    <p class="lead">اختر مجلد المصحف فتُزمَّن سوره سورةً بعد سورة، أو ملفًا واحدًا. تخرج أزمنة الآيات والجمل والكلمات بصيغة منجم (format_version 2): الحقيقية من بدء الصوت إلى انتهائه للتتبع والتظليل، ومواضع القص بالسكتات للمقاطع والفيديو، ومعها كل رجوع للقارئ بعد وقف: كل كلمة برقم قراءتها (reading)، وأول كلمة في الرجوع بالكلمة التي رجع منها (back_from). يدعم راصد ثلاثة نماذج محلية على حاسبك دون خروج الصوت منه: <strong>Quran Lab TajweedFormer</strong> (بمفتاح ومحرّكه الموثَّق)، و<strong>Tilawa v5</strong> من <a href="https://tilawa.dev/" target="_blank" rel="noopener">tilawa.dev</a> (مجاني ومفتوح المصدر برخصة MIT، بلا مفتاح، بنسختي Full وLite)، و<strong>Tasmee Engine</strong> (محرّك التسميع) من <a href="https://github.com/Golden-Quran/tasmee-engine" target="_blank" rel="noopener">المصحف الذهبي</a> (كود Unlicense ونموذج CC BY-SA 4.0، حجمه ٢٥ م.ب بلا مفتاح، للتزمين والمراجعة والتسميع الحي). يزمّن رواية حفص عن عاصم وحدها.</p>
+    <p class="lead">مراحل كل سورة بالترتيب: أزمنة الكلمات، ثم الجمل والقص، ثم مراجعة الإعادات، ثم الإعادات التي فاتت النموذج. كل ملف يحفظ المراحل التي مرّ بها، فإذا أُضيفت مرحلة أو تحسّنت أُكملت وحدها حين تفتح المجلد، والمواضع التي عدّلتها بيدك تبقى كما تركتها.</p>
+    <div class="about-credits">
+      <span><strong>المطور الرئيسي:</strong> <a href="https://github.com/ashamsITQAN" target="_blank" rel="noopener" dir="ltr">github.com/ashamsITQAN ↗</a></span>
+      <span class="about-sep" aria-hidden="true">·</span>
+      <span><strong>تحسينات وإضافات:</strong> <a href="https://github.com/Alhlhli" target="_blank" rel="noopener" dir="ltr">github.com/Alhlhli ↗</a></span>
     </div>
-    <div id="onerow" class="row" hidden>
-      <span id="onename" dir="auto"></span>
+  </section>
+
+  <section id="keybanner" class="key-banner" hidden aria-label="إعداد مفتاح Quran Lab">
+    <div class="key-banner-head">
+      <strong>⚠ يحتاج راصد إلى مفتاح Quran Lab للبدء</strong>
+      <a href="https://sdk.quranlab.ai/" target="_blank" rel="noopener">الحصول على مفتاح من sdk.quranlab.ai ↗</a>
+    </div>
+    <p>الصق هنا <strong>نص الإعداد الكامل</strong> من بوابة Quran Lab أو مفتاح التطبيق مباشرة (<code>qlk_v1_...</code>) — سيتعرّف عليه راصد ويجلب المفتاح ويحفظه تلقائيًا في <code>quranlab-key.js</code>.</p>
+    <textarea id="quickkey" rows="3" dir="auto" placeholder="الصق نص الإعداد الكامل أو مفتاح التطبيق (qlk_v1_...) هنا…"></textarea>
+    <div id="quickkeyhint" class="key-hint-live" aria-live="polite"></div>
+    <div class="row">
+      <button id="quickkeysave" class="main sm" type="button">⚡ جلب وحفظ المفتاح</button>
+      <button id="quickkeyset" class="ghost sm" type="button">⚙ فتح إعدادات المفتاح</button>
+    </div>
+  </section>
+
+  <section id="permbanner" class="perm-banner" hidden aria-label="إذن الحفظ بجوار ملفات MP3">
+    <div class="key-banner-head">
+      <strong id="permtitle">🔓 السماح بحفظ التزمين والجدول بجوار ملفات MP3 مباشرة</strong>
+    </div>
+    <p id="permdesc">لحفظ ملف التزمين وجدول CSV في مجلد باسم النموذج بجوار ملفات MP3 مباشرةً (بدل تنزيلها في «التنزيلات»)، امنح إذن التعديل على مجلد الملفات الصوتية.</p>
+    <div class="row">
+      <button id="permgrant" class="main sm" type="button">🔓 اختيار مجلد MP3 والسماح بالتعديل</button>
+      <button id="permpickother" class="ghost sm" type="button" hidden>📁 اختيار مجلد آخر</button>
+    </div>
+  </section>
+
+  <section id="workcard" class="card work-card">
+    <div class="model-bar">
+      <label for="engine">🧠 النموذج:</label>
+      <select id="engine"></select>
+      <label for="speedmode">⚡ السرعة:</label>
+      <select id="speedmode" style="min-width:210px">
+        <option value="fast">⚡ تفريغ سريع (الأسرع ٣×)</option>
+        <option value="balanced">⚖ متوازن (سريع + فحص الإعادات)</option>
+        <option value="full" selected>🎯 دقيق كامل (كل المراحل)</option>
+      </select>
+      <label class="check"><input type="checkbox" id="verifytiming" checked aria-describedby="verifyhint">تحقّق من التوقيت باستخدام Tilawa Lite</label>
+      <span class="hint" id="verifyhint"></span>
+      <span id="engineinfo" class="engine-badge"></span>
+    </div>
+    <div class="action-bar">
+      <button id="pick" class="main" type="button">📁 اختر مجلد المصحف</button>
+      <button id="resumedir" class="ghost sm" type="button" hidden></button>
+      <button id="onepick" class="main" type="button">🎵 زمّن ملفًا واحدًا</button><input id="file" type="file" accept="audio/*" hidden>
+      <button id="start" class="main" type="button" hidden>▶ ابدأ تزمين المجلد</button>
+      <button id="pausebtn" type="button" hidden>⏸ إيقاف مؤقت</button>
+      <button id="cancel" class="danger" type="button" hidden>✕ إلغاء</button>
+      <button id="qopen" type="button" hidden>📋 السور</button>
+      <button id="batchexport" class="ghost" type="button" hidden>📦 تصدير المجلد</button>
+      <button id="permbtn" class="ghost sm" type="button" hidden></button>
+      <span class="drop-hint">أو اسحب ملفًا صوتيًا وأفلته هنا</span>
+    </div>
+    <div id="onerow" class="row one-bar" hidden>
+      <span id="onename" dir="auto" style="font-weight:600"></span>
       <label for="surah" style="margin:0">السورة</label><select id="surah" style="width:auto"><option value="">اختر السورة</option></select>
-      <button id="one" class="main">▶ زمّن الملف</button>
+      <button id="onesavedir" class="ghost sm" type="button" title="اختر مجلد الملف الصوتي ليُحفظ ملف التزمين والجدول بجواره في مجلد باسم النموذج">📁 مجلد الحفظ (بجوار MP3)</button>
+      <button id="one" class="main sm" type="button">▶ زمّن الملف</button>
+      <span id="onesaveinfo" class="hint" aria-live="polite"></span>
       <span id="onehow" class="hint" aria-live="polite"></span>
     </div>
     <p id="qsum" class="qsum" hidden></p>
-    <p id="status" role="status">جارٍ التحميل…</p>
-    <progress id="prog" hidden></progress>
-    <progress id="total" hidden></progress>
-    <p id="eta" class="hint" aria-live="polite"></p>
+    <div class="status-box">
+      <p id="status" role="status">جارٍ التحميل…</p>
+      <div id="progwrap" class="prog-row" hidden>
+        <span>السورة الحالية</span>
+        <progress id="prog" max="1" value="0"></progress>
+        <span id="progpct">٠٪</span>
+      </div>
+      <div id="totalwrap" class="prog-row" hidden>
+        <span>إجمالي المجلد</span>
+        <progress id="total" max="1" value="0"></progress>
+        <span id="totalpct">٠٪</span>
+      </div>
+      <p id="eta" class="hint" aria-live="polite"></p>
+    </div>
   </section>
 
   <section class="card">
-    <h2>المراجعة</h2>
-    <div class="row">
-      <label for="revpick" class="sr">السورة</label>
-      <select id="revpick" style="width:auto;min-width:240px" disabled><option>اختر مجلد المصحف أولًا</option></select>
-      <button id="revgo" class="main" disabled>✎ راجع</button>
-      <span class="hint">أو</span>
-      <button id="openrev" class="ghost">افتح ملف تزمين وصوته من مكان آخر</button>
+    <div class="card-head">
+      <h2>المراجعة</h2>
+      <div class="row">
+        <label for="revpick" class="sr">السورة</label>
+        <select id="revpick" style="width:auto;min-width:240px" disabled><option>اختر مجلد المصحف أولًا</option></select>
+        <button id="revgo" class="main sm" type="button" disabled>✎ راجع</button>
+        <span class="hint" style="display:inline">أو</span>
+        <button id="openrev" class="ghost sm" type="button">افتح ملف تزمين وصوته من مكان آخر</button>
+      </div>
     </div>
-    <div id="editor"></div>
+    <div id="editor">
+      <div class="ed-empty">لا توجد سورة مفتوحة للمراجعة بعد. اختر سورة من القائمة أعلاه، أو افتح ملف تزمين وصوته يدويًا.</div>
+    </div>
   </section>
+
   <dialog id="qdlg" class="ed-dlg" aria-labelledby="qdlg-h">
-    <div class="ed-dlg-h"><h2 id="qdlg-h">سور المجلد</h2><button id="qclose" aria-label="أغلق">✕</button></div>
+    <div class="ed-dlg-h">
+      <h2 id="qdlg-h">سور المجلد</h2>
+      <button id="qclose" class="ghost sm" type="button" aria-label="أغلق">✕ إغلاق</button>
+    </div>
     <div class="row qtools">
       <input id="qfind" type="search" placeholder="ابحث باسم السورة أو رقمها" style="width:auto;flex:1;min-width:180px">
-      <select id="qfilter" style="width:auto"><option value="">كل السور</option><option value="todo">لم تُزمَّن</option><option value="redo">تُزمَّن من جديد</option><option value="old">تنقصها مراحل</option><option value="hand">عدّلتها بيدك</option><option value="done">مكتملة</option><option value="err">فيها خطأ</option></select>
+      <select id="qfilter" style="width:auto">
+        <option value="">كل السور</option>
+        <option value="selected">☑ المحددة للمزامنة</option>
+        <option value="skip">⊘ المستبعدة</option>
+        <option value="todo">لم تُزمَّن</option>
+        <option value="redo">تُزمَّن من جديد</option>
+        <option value="old">تنقصها مراحل</option>
+        <option value="hand">عدّلتها بيدك</option>
+        <option value="done">مكتملة</option>
+        <option value="err">فيها خطأ</option>
+      </select>
+    </div>
+    <div class="row qselbar">
+      <button id="qselall" class="ghost sm" type="button" title="تحديد كل السور المعروضة حاليًا للمزامنة">☑ تحديد الكل</button>
+      <button id="qselnone" class="ghost sm" type="button" title="إلغاء تحديد كل السور المعروضة حاليًا">☐ إلغاء الكل</button>
+      <button id="qselinv" class="ghost sm" type="button" title="عكس التحديد للسور المعروضة حاليًا">⇄ عكس التحديد</button>
+      <button id="qseldef" class="ghost sm" type="button" title="إرجاع التحديد الافتراضي (غير المزمّنة والتي تنقصها مراحل فقط)">↺ غير المزمّنة فقط</button>
+      <span id="qselinfo" class="qsel-info" aria-live="polite"></span>
+      <button id="qstart" class="main sm" type="button">▶ ابدأ تزمين المحدد</button>
     </div>
     <div id="queue"></div>
   </dialog>
-  <dialog id="setdlg" class="ed-dlg" aria-labelledby="setdlg-h">
-    <div class="ed-dlg-h"><h2 id="setdlg-h">الإعدادات</h2><button id="setclose" aria-label="أغلق">✕</button></div>
-    <p class="hint">تُحفظ على هذا الحاسب وتبقى في المرة القادمة.</p>
-    <div class="grid">
-      <div><label for="reciter">اسم القارئ أو المصحف <span class="hint">يُكتب في الملف (reciter)</span></label><input id="reciter" type="text"></div>
-      <div><label for="rcode">رمز القارئ في مرقوم <span class="hint">اختياري (reciter_code)</span></label><input id="rcode" type="text" dir="ltr"></div>
-      <div><label for="outname">مجلد الحفظ داخل مجلد المصحف <span class="hint">لا تجعله alignments حتى لا تُكتب فوق ملفات منجم</span></label><input id="outname" type="text" dir="ltr" value="alignments_tajweedformer"></div>
-      <div><label for="pause">أقصر سكتة تفصل جملتين <span class="hint">بالثواني. إذا غيّرتها أُعيدت الجمل لكل سورة حين تفتح المجلد</span></label><input id="pause" type="number" min="0.05" step="0.05" value="0.3"></div>
-      <div><label for="back">أبعد رجوع يُبحث عنه <span class="hint">بالكلمات قبل موضع الوقف؛ ٠ = بلا رجوع</span></label><input id="back" type="number" min="0" max="40" step="1" value="12"></div>
-      <div><label for="rec">نوع التلاوة <span class="hint">يحدّد مواضع القص؛ الأزمنة الحقيقية تُحفظ دائمًا</span></label>
-           <select id="rec"><option value="dry">خام بلا صدى: القص في منتصف السكتة</option><option value="reverb">فيها صدى ومؤثرات: القص قبل بدء الصوت</option></select></div>
-      <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
-      <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
-      <div class="checks"><label class="check"><input id="basmala" type="checkbox" checked> في أول كل سورة البسملة <span class="hint">(إلا الفاتحة والتوبة)</span></label>
-           <label class="check"><input id="skip" type="checkbox" checked> تخطَّ السور المزمّنة من قبل</label>
-           <label class="check"><input id="rv" type="checkbox" checked> راجع التلاوة أيضًا <span class="hint">آيةً آيةً بمحرّك Quran Lab؛ يضاعف وقت النموذج</span></label></div>
+
+  <dialog id="expdlg" class="ed-dlg" style="width:min(620px,95vw)" aria-labelledby="expdlg-h">
+    <div class="ed-dlg-h">
+      <h2 id="expdlg-h">تصدير التزمين</h2>
+      <button id="expclose" class="ghost sm" type="button" aria-label="أغلق">✕ إغلاق</button>
     </div>
-    <details class="more"><summary>أدوات أخرى</summary>
-      <div class="row"><button id="hdr" hidden>🛠 أضف الترويسة لملفات MP3</button></div><p id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</p>
+    <div class="grid" style="grid-template-columns:1fr;gap:12px">
+      <div>
+        <label for="expfmt">صيغة التصدير</label>
+        <select id="expfmt"></select>
+        <span id="expdesc" class="hint" style="margin-top:4px"></span>
+      </div>
+      <div id="expscopewrap">
+        <label for="expscope">المستوى</label>
+        <select id="expscope">
+          <option value="groups">الجمل (حسب الوقفات والسكتات)</option>
+          <option value="ayahs">الآيات</option>
+          <option value="words">الكلمات</option>
+        </select>
+      </div>
+      <label class="check" id="expcutswrap">
+        <input id="expcuts" type="checkbox">
+        <span>استخدام أزمنة القص (السكتات) <span class="hint">مناسب للمونتاج وقص المقاطع الصوتية والفيديو</span></span>
+      </label>
+      <div class="status-box" style="margin-top:2px">
+        <span id="expinfo" class="hint" style="color:var(--ink);font-weight:600"></span>
+      </div>
+      <div class="row">
+        <button id="expgo" class="main" type="button">⬇ تنزيل / تصدير</button>
+        <button id="expcopy" class="ghost" type="button">📋 نسخ النص</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="setdlg" class="ed-dlg" aria-labelledby="setdlg-h">
+    <div class="ed-dlg-h">
+      <h2 id="setdlg-h">الإعدادات</h2>
+      <button id="setclose" class="ghost sm" type="button" aria-label="أغلق">✕ إغلاق</button>
+    </div>
+    <p class="hint" style="margin:0 0 12px">تُحفظ الإعدادات على هذا الحاسب وتبقى في المرة القادمة.</p>
+
+    <section class="set-sec">
+      <h3>
+        <span>🧠 محرك الذكاء الاصطناعي والسرعة</span>
+        <span style="display:flex;gap:10px;flex-wrap:wrap;font-size:13px">
+          <a href="https://github.com/Golden-Quran/tasmee-engine" target="_blank" rel="noopener">Tasmee Engine ↗</a>
+          <a href="https://tilawa.dev/" target="_blank" rel="noopener">tilawa.dev ↗</a>
+        </span>
+      </h3>
+      <div class="grid">
+        <div>
+          <label for="setengine">النموذج المستخدم للتزمين والمراجعة
+            <span class="hint">كل النماذج تعمل محليًا داخل المتصفح؛ الصوت لا يغادر حاسبك.</span>
+          </label>
+          <select id="setengine"></select>
+        </div>
+        <div>
+          <label for="setspeedmode">وضع سرعة التفريغ
+            <span class="hint">«سريع» يكتفي بضبط الصوت والجمل والفجوات (يمكن إكمال المراحل الدقيقة لاحقًا).</span>
+          </label>
+          <select id="setspeedmode"></select>
+        </div>
+        <div>
+          <label>صيغ الحفظ وطريقة التسمية
+            <span class="hint">يُطلب تأكيد الصيغة والتسمية عند بدء التزمين، ويُحفظ بالصيغ المختارة فقط.</span>
+          </label>
+          <button id="setopenformats" class="ghost" type="button" style="width:100%;justify-content:space-between">
+            <span id="setdefaultfmts">صيغة QUA v2</span>
+            <span>🗂 تخصيص…</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="set-sec set-key" id="keysection">
+      <h3>
+        <span>🔑 مفتاح Quran Lab <span class="hint" id="keyreqnote" style="display:inline;font-weight:500"></span></span>
+        <a href="https://sdk.quranlab.ai/" target="_blank" rel="noopener" style="font-size:13px">بوابة sdk.quranlab.ai ↗</a>
+      </h3>
+      <div id="keystatus" class="key-status-box" role="status" aria-live="polite">
+        <span id="keystatusicon" class="key-status-icon">◐</span>
+        <div>
+          <div id="keystatustitle" class="key-status-title">جارٍ التحقق من المفتاح…</div>
+          <div id="keystatusdetail" class="key-status-detail"></div>
+        </div>
+      </div>
+
+      <div id="keyview" class="key-view" hidden>
+        <label for="keydisplay" style="margin:0">المفتاح المحفوظ حاليًا</label>
+        <div class="key-view-row">
+          <input id="keydisplay" class="key-display" type="text" readonly dir="ltr" value="">
+          <button id="keytoggle" class="ghost sm" type="button">👁 إظهار</button>
+          <button id="keycopy" class="ghost sm" type="button">📋 نسخ</button>
+          <button id="keycheck" class="ghost sm" type="button">🔍 فحص</button>
+          <button id="keyclear" class="danger sm" type="button">🗑 مسح</button>
+        </div>
+        <div id="keymeta" class="key-meta"></div>
+      </div>
+
+      <div>
+        <label for="keypaste">لصق مفتاح أو نص إعداد جديد
+          <span class="hint">يدعم الصياغة الكاملة من Quran Lab (يستخرج رمز الإعداد ويجلب مفتاح التطبيق الحقيقي ويحفظه تلقائيًا) أو المفتاح المباشر (<code>qlk_v1_...</code>). لا يُحفظ رمز الإعداد المؤقت أبدًا.</span>
+        </label>
+        <textarea id="keypaste" rows="4" dir="auto" placeholder="الصق هنا مفتاح التطبيق (qlk_v1_...) أو نص الإعداد الكامل من sdk.quranlab.ai — يتعرّف البرنامج عليه ويجلب المفتاح ويحفظه تلقائيًا…"></textarea>
+        <div id="keypastehint" class="key-hint-live" aria-live="polite"></div>
+        <div class="row">
+          <button id="keysave" class="main sm" type="button">⚡ جلب وحفظ المفتاح</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="set-sec">
+      <h3>بيانات المصحف والقارئ ومكان الحفظ</h3>
+      <div class="grid">
+        <div><label for="reciter">اسم القارئ أو المصحف <span class="hint">يُكتب في الملف (reciter) وفي اسم الملف عند استخدام <code>{reciter}</code></span></label><input id="reciter" type="text"></div>
+        <div><label for="rcode">رمز القارئ في مرقوم <span class="hint">اختياري (reciter_code) وعند استخدام <code>{code}</code></span></label><input id="rcode" type="text" dir="ltr"></div>
+        <div>
+          <label for="outname">مجلد الحفظ بجوار ملفات MP3 <span class="hint">يتبدّل تلقائيًا باسم النموذج المختار (alignments_tajweedformer أو alignments_tilawa_full أو alignments_tilawa_lite أو alignments_tasmee) ما لم تكتب اسمًا مخصّصًا؛ ولا تجعله alignments حتى لا تُكتب فوق ملفات منجم</span></label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input id="outname" type="text" dir="ltr" value="alignments_tajweedformer" style="flex:1;min-width:0">
+            <button id="outreset" class="ghost sm" type="button" title="إرجاع اسم المجلد الافتراضي حسب النموذج">↺ افتراضي</button>
+          </div>
+        </div>
+        <div><label for="filetpl">قالب اسم الملف <span class="hint">المتغيرات: <code>{surah}</code> (001)، <code>{surah_num}</code> (1)، <code>{name}</code> السورة، <code>{reciter}</code> القارئ، <code>{code}</code> الرمز، <code>{model}</code> النموذج، <code>{audio}</code> اسم ملف الصوت</span></label><input id="filetpl" type="text" dir="ltr" value="{surah}_{name}_{reciter}"></div>
+        <div>
+          <label for="csvscope">مستوى جدول CSV (عند اختيار صيغة CSV) <span class="hint">يُطبق عند اختيار جدول CSV ضمن صيغ الحفظ</span></label>
+          <select id="csvscope">
+            <option value="groups" selected>الجمل (حسب الوقفات والسكتات)</option>
+            <option value="ayahs">الآيات</option>
+            <option value="words">الكلمات (أزمنة كل كلمة)</option>
+          </select>
+        </div>
+        <div><label for="from">تبدأ التلاوة عند الثانية <span class="hint">لكل الملفات؛ اتركها ٠ عادةً</span></label><input id="from" type="number" min="0" step="0.1" value="0"></div>
+      </div>
+      <div id="savepreview" class="hint" style="margin-top:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);direction:rtl" aria-live="polite"></div>
+    </section>
+
+    <section class="set-sec">
+      <h3>ضبط السكتات والقص والرجوع</h3>
+      <div class="grid">
+        <div><label for="pause">أقصر سكتة تفصل جملتين <span class="hint">بالثواني. إذا غيّرتها أُعيدت الجمل لكل سورة حين تفتح المجلد</span></label><input id="pause" type="number" min="0.05" step="0.05" value="0.3"></div>
+        <div><label for="pattern">البحث عن الإعادات ونوع التلاوة</label>
+          <select id="pattern">
+            <option value="auto" selected>تلقائي من الصوت (يكتشف المتصلة والمعلم)</option>
+            <option value="teaching">🎓 مصحف معلّم (ترديد المقاطع والآيات)</option>
+            <option value="stops">بعد الوقف فقط</option>
+            <option value="connected">متصل دون ترجيح حدود الآية</option>
+          </select>
+        </div>
+        <div><label for="back">أبعد رجوع يُبحث عنه <span class="hint">بالكلمات قبل موضع الوقف؛ ٠ = بلا رجوع</span></label><input id="back" type="number" min="0" max="40" step="1" value="12"></div>
+        <div><label for="rec">طريقة القص ونوع التسجيل <span class="hint">يحدّد مواضع القص؛ الأزمنة الحقيقية تُحفظ دائمًا</span></label>
+          <select id="rec">
+            <option value="auto" selected>تلقائي من الصوت (يكشف الصدى والخام)</option>
+            <option value="dry">خام بلا صدى: القص في منتصف السكتة</option>
+            <option value="reverb">فيها صدى ومؤثرات: القص قبل بدء الصوت</option>
+          </select>
+        </div>
+        <div><label for="lead">القص قبل بدء الصوت في التلاوة ذات الصدى <span class="hint">بالثواني</span></label><input id="lead" type="number" min="0" max="2" step="0.05" value="0.2"></div>
+      </div>
+    </section>
+
+    <section class="set-sec">
+      <h3>خيارات التزمين والمراجعة</h3>
+      <div class="checks">
+        <label class="check"><input id="basmala" type="checkbox" checked><span>ابحث عن بسملة مستقلة <span class="hint">الفاتحة تبدأ بها والتوبة بلا بسملة</span></span></label>
+        <label class="check"><input id="skip" type="checkbox" checked><span>تخطَّ السور المزمّنة من قبل <span class="hint">وتُكمَل المراحل الناقصة وحدها</span></span></label>
+        <label class="check"><input id="rv" type="checkbox" checked><span>راجع التلاوة أيضًا <span class="hint">آيةً آيةً بالنموذج المختار (Quran Lab أو Tilawa v5 أو Tasmee Engine)</span></span></label>
+      </div>
+    </section>
+
+    <details class="more">
+      <summary>أدوات أخرى</summary>
+      <div class="row">
+        <button id="wordconvert" class="ghost" type="button" title="اختر تزمين راصد أو QUA محفوظًا لتحويله مباشرة دون الصوت">🔄 تحويل تزمين إلى 1word.json</button>
+        <input id="wordinput" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="hint">يحوّل ملف تزمين راصد أو QUA محفوظًا إلى صيغة <code>1word.json</code> مباشرة دون إعادة تحليل الصوت.</p>
+      <div class="row"><button id="hdr" type="button" hidden>🛠 أضف الترويسة لملفات MP3</button></div>
+      <p id="hdrnote" class="hint" hidden>نسخ في مجلد فرعي «mp3_بترويسة» دون إعادة ترميز؛ الأصل لا يُمسّ.</p>
     </details>
   </dialog>
+
+  <dialog id="savedlg" class="ed-dlg save-dlg" aria-labelledby="savedlg-h">
+    <div class="ed-dlg-h">
+      <h2 id="savedlg-h">صيغة الحفظ وتسمية الملفات</h2>
+      <button id="savedlgclose" class="ghost sm" type="button" aria-label="أغلق">✕ إغلاق</button>
+    </div>
+    <p id="savedlghint" class="hint" style="margin:0 0 12px">اختر صيغة واحدة أو أكثر وطريقة تسمية الملف — سيُحفظ بالصيغ المختارة فقط داخل مجلد النموذج بجوار MP3 دون أي ملفات إضافية.</p>
+
+    <section class="set-sec">
+      <h3>
+        <span>١. الصيغ المطلوبة للحفظ (يمكن اختيار أكثر من صيغة)</span>
+        <span class="row" style="gap:6px">
+          <button id="savefmtall" class="ghost sm" type="button">☑ تحديد الكل</button>
+          <button id="savefmtclear" class="ghost sm" type="button">↺ صيغة واحدة (QUA v2)</button>
+        </span>
+      </h3>
+      <div id="savefmtgrid" class="save-fmt-grid" role="group" aria-label="صيغ الحفظ"></div>
+
+      <div id="savefmtopts" class="grid" style="margin-top:10px" hidden>
+        <div id="savesubscopewrap" hidden>
+          <label for="savesubscope">مستوى الترجمة والعلامات (SRT / VTT / Audacity)</label>
+          <select id="savesubscope">
+            <option value="groups" selected>الجمل (حسب الوقفات والسكتات)</option>
+            <option value="ayahs">الآيات</option>
+            <option value="words">الكلمات</option>
+          </select>
+        </div>
+        <div id="savecsvscopewrap" hidden>
+          <label for="savecsvscope">مستوى جدول CSV</label>
+          <select id="savecsvscope">
+            <option value="groups" selected>الجمل (حسب الوقفات والسكتات)</option>
+            <option value="ayahs">الآيات</option>
+            <option value="words">الكلمات (أزمنة كل كلمة)</option>
+          </select>
+        </div>
+      </div>
+      <label class="check" id="savecutswrap" style="margin-top:8px" hidden>
+        <input id="savecuts" type="checkbox" checked>
+        <span>استخدام أزمنة القص بالسكتات <span class="hint">مناسب للمونتاج والفيديو وصيغة QUA v2</span></span>
+      </label>
+    </section>
+
+    <section class="set-sec">
+      <h3>
+        <span>٢. طريقة تسمية الملف (اقتراحات مميزة بنقرة واحدة)</span>
+        <span class="hint" style="margin:0">اضغط على أي اقتراح أو خصّص القالب بحرية</span>
+      </h3>
+      <div id="savepresets" class="save-presets-grid" role="group" aria-label="اقتراحات تسمية الملف"></div>
+
+      <div class="grid" style="margin-top:10px">
+        <div>
+          <label for="savetpl">قالب اسم الملف المخصّص</label>
+          <input id="savetpl" type="text" dir="ltr" value="{surah}_{name}_{reciter}">
+          <div id="savetokens" class="save-tokens" aria-label="إدراج متغير في القالب"></div>
+        </div>
+        <div>
+          <label for="savereciter">اسم القارئ أو المصحف <span class="hint">يُستخدم في <code>{reciter}</code> وبيانات الملف</span></label>
+          <input id="savereciter" type="text" placeholder="مثال: المنشاوي">
+          <div style="margin-top:8px">
+            <label for="saveoutdir">مجلد الحفظ بجوار MP3</label>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="saveoutdir" type="text" dir="ltr" style="flex:1;min-width:0">
+              <button id="saveoutreset" class="ghost sm" type="button">↺ افتراضي</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="saveplanbox" class="save-plan-box" aria-live="polite"></div>
+
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button id="savecancel" class="ghost" type="button">إلغاء</button>
+      <button id="savego" class="main" type="button">▶ ابدأ التزمين والحفظ بهذه الصيغة فقط</button>
+    </div>
+  </dialog>
+
+  <dialog id="tasmeedlg" class="ed-dlg tasmee-dlg" aria-labelledby="tasmeedlg-h">
+    <div class="ed-dlg-h">
+      <h2 id="tasmeedlg-h">🎙 التسميع — Tasmee Engine (المصحف الذهبي)</h2>
+      <button id="tsmclose" class="ghost sm" type="button" aria-label="أغلق">✕ إغلاق</button>
+    </div>
+    <p class="hint" style="margin:0 0 10px">تسميع حي بالميكروفون أو فحص ملف صوتي محليًا داخل المتصفح بلا خادم وبلا مفتاح (رواية حفص عن عاصم). الكود بترخيص Unlicense والنموذج (٢٥ م.ب، يُنزَّل مرة واحدة ويُحفظ محليًا) بترخيص CC BY-SA 4.0.</p>
+    <div class="tsm-controls">
+      <label for="tsmsura">السورة
+        <select id="tsmsura"></select>
+      </label>
+      <label for="tsmfrom">من آية
+        <input id="tsmfrom" type="number" min="1" value="1">
+      </label>
+      <label for="tsmto">إلى آية
+        <input id="tsmto" type="number" min="1" placeholder="النهاية">
+      </label>
+    </div>
+    <div class="tsm-actions">
+      <button id="tsmstart" class="main sm" type="button">🎙 ابدأ التسميع</button>
+      <button id="tsmlocate" class="ghost sm" type="button">🔍 اكتشف الآية تلقائيًا</button>
+      <button id="tsmstop" class="danger sm" type="button" disabled>⏹ إيقاف</button>
+      <button id="tsmfilebtn" class="ghost sm" type="button">📁 فحص ملف صوتي</button>
+      <input id="tsmfile" type="file" accept="audio/*" hidden>
+      <button id="tsmreset" class="ghost sm" type="button">🔄 إعادة</button>
+    </div>
+    <div class="status-box" style="margin-bottom:8px">
+      <p id="tsmstatus" role="status" aria-live="polite" style="margin:0">اختر السورة والآيات ثم اضغط «ابدأ التسميع» أو «اكتشف الآية تلقائيًا» أو «فحص ملف صوتي».</p>
+      <div id="tsmprogwrap" class="prog-row" hidden>
+        <span>التجهيز</span>
+        <progress id="tsmprog" max="1" value="0"></progress>
+        <span id="tsmprogpct">٠٪</span>
+      </div>
+      <div class="tsm-meter-row">
+        <div id="tsmmeter" class="tsm-meter" aria-hidden="true"><i></i></div>
+        <span id="tsmspeech" class="tsm-speech-badge">○ صامت</span>
+      </div>
+    </div>
+    <div id="tsmsummary" class="tsm-summary" aria-live="polite"></div>
+    <div id="tsmayat" class="tsm-ayat" aria-live="polite"></div>
+    <p class="hint" style="margin:8px 0 0">تنبيه: التقييم الآلي قد يخطئ ولا يغني عن شيخ متقن. الرموز: ✓ كلمة صحيحة · ◐ حركة أو مد أو غنة أو قلقلة · ✗ كلمة خاطئة أو متجاوَزة.</p>
+  </dialog>
+
   <pre id="dev" hidden></pre>
-  <!-- where Rased comes from, for a copy passed on outside GitHub (Ahmad) -->
-  <p class="src">راصد — أداة تزمين التلاوات، مفتوحة المصدر · المستودع وآخر نسخة: <a href="https://github.com/ashamsITQAN/rased" target="_blank" rel="noopener" dir="ltr">github.com/ashamsITQAN/rased</a> · الرخصة: PolyForm Noncommercial 1.0.0</p>
 </main>
-<script>
-"use strict";
-const $ = (s) => document.querySelector(s);
-const AR = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
-const RATE = 16000, HOP = 320, FRAME_MS = 20;      // the timing head has one frame every 20 ms (320 samples at 16 kHz)
-const TAKE_FRAMES = 15000, SEARCH = 1500;          // a take of about 5 minutes, cut at the quietest 100 ms within 30 s of it
-const WIDTH = 2000;                                // the states kept at each frame (tests/tazmin.test.js)
-const BAR = 1;                                     // token 1 is the word bar, as in public/engine.js
-const AUDIO = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma)$/i;
-let META = null, WORDS = null, client = null, model = null, dirHandle = null, queue = [], paused = false, cancelled = false, busy = false, editor = null;
-const say = (t) => { $("#status").textContent = t; };
-/* The time counter: the length of each file (read from its header by the browser, nothing decoded), and how long the model
-   takes, as measured on this computer (Ya-Sin, al-Inshiqaq: about 7.5 minutes an hour of audio to time, about 9.5 more to look
-   over), then from the files done in this run. */
-const SPEED = { time: 0.125, review: 0.16 }, ran = { audio: 0, secs: 0 };
-const hm = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? AR(h) + " س " + AR(m) + " د" : m ? AR(m) + " د" : AR(sec) + " ث"; };
-const rate = () => (ran.audio > 120 ? ran.secs / ran.audio : SPEED.time + ($("#rv").checked ? SPEED.review : 0));
-async function lengthOf(file) {   // seconds, from the file's header: a WAV's read here (RF64 too), any other by the browser
-  try { const s = await TazminAudio.wavSeconds(file); if (s) return s; } catch (e) { /* the browser's then */ }
-  return new Promise((res) => {
-    const a = new Audio(), url = URL.createObjectURL(file), done = (v) => { URL.revokeObjectURL(url); a.removeAttribute("src"); res(v); };
-    a.preload = "metadata"; a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration : 0); a.onerror = () => done(0); a.src = url; setTimeout(() => done(0), 15000);
-  });
-}
-function paintEta(run) {
-  const todo = queue.filter((q) => q.surah && !(q.state === "had" && $("#skip").checked) && !(q.state === "old" && $("#skip").checked) && q.state !== "done" && q.state !== "err" && !(q.state === "run" && q.finishing));
-  const all = queue.reduce((s, q) => s + (q.len || 0), 0), left = todo.reduce((s, q) => s + (q.len || 0) * (q.state === "run" ? 1 - (q.part || 0) : 1), 0);
-  if (!queue.length) { $("#eta").textContent = ""; return; }
-  const unknown = queue.some((q) => q.len == null) ? " (جارٍ حساب مدة الملفات…)" : "";
-  let t = "⏱ في المجلد " + hm(all) + " صوت" + unknown + ". المتبقي للتزمين " + hm(left) + " صوت، ويستغرق نحو " + hm(left * rate()) + ($("#rv").checked ? " مع المراجعة" : " بلا مراجعة") + (ran.audio > 120 ? " (بسرعة هذا التشغيل)" : " (تقدير من تجارب هذا الحاسب)");
-  if (run) { const el = (performance.now() - run) / 1000; t += " · مضى " + hm(el) + " · ينتهي نحو الساعة " + new Date(Date.now() + left * rate() * 1000).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" }); }
-  $("#eta").textContent = t + ".";
-}
-const prog = (el, v) => { const p = $(el); if (v == null) p.hidden = true; else { p.hidden = false; p.value = v; } };
-const qlWords = { needs_connection: "اتصل بالإنترنت ثم حاول مرة أخرى.", invalid_key: "مفتاح Quran Lab غير موجود أو غير صحيح. أغلق نافذة راصد، واحذف ملف quranlab-key.js من مجلده إن وُجد، ثم شغّل راصد من جديد فيسألك عن المفتاح.", download_failed: "تعذّر تنزيل النموذج الآن؛ حاول لاحقًا." };
-const qlSay = (e) => (e && e.name === "NotReadableError" ? "تعذّرت قراءة الملف بعد عدة محاولات: قد يكون برنامج آخر يغيّره (مثل Dropbox أو OneDrive) أو انفصل القرص. اضغط «ابدأ» مرة أخرى لتُعاد هذه السورة وحدها." : e && e.code === "file_changed" ? e.message + " اضغط «ابدأ» مرة أخرى لتُعاد." : null) || (e && qlWords[e.code]) || "تعذّر" + (e && e.code ? " (" + e.code + ")" : "") + (e && e.message ? ": " + e.message : ".");
-const sss = (n) => String(n).padStart(3, "0");
-const outFile = (n) => sss(n) + "_" + META.surahs[n].name.replace(/\s+/g, "_") + ".json";
-const opts = () => ({ reciter: $("#reciter").value.trim(), reciterCode: $("#rcode").value.trim(), pauseMs: Math.round(Math.max(0.05, +$("#pause").value || 0.3) * 1000), back: Math.max(0, Math.min(40, Math.round(+$("#back").value || 0))), fromS: Math.max(0, +$("#from").value || 0), basmala: $("#basmala").checked, recording: $("#rec").value, leadMs: Math.round(Math.max(0, +$("#lead").value || 0) * 1000), review: $("#rv").checked });
-
-/* The Quran's text and the surahs' names, as Mobin builds them from Fanar's data and publishes them (https://mobin.app/data/):
-   one source, read from there each time, with the last copy kept on this computer for when there is no connection. */
-const DATA = "https://mobin.app/data/";
-async function quranData(name) {
-  const url = DATA + name; let cache = null; try { cache = await caches.open("rased-data"); } catch (e) {}
-  try { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); if (cache) await cache.put(url, r.clone()); return await r.json(); }
-  catch (e) { const c = cache && await cache.match(url); if (c) return c.json(); throw Object.assign(new Error("تعذّر تنزيل نص القرآن من mobin.app؛ اتصل بالإنترنت مرة واحدة ثم أعد التحميل."), { code: "needs_connection" }); }
-}
-async function boot() {
-  const [m, s] = await Promise.all([quranData("meta.json"), quranData("search.json")]);
-  META = m; WORDS = new Map(s.map((r) => [r[0] + ":" + r[1], r[3]]));
-  for (let n = 1; n <= 114; n++) $("#surah").append(new Option(AR(n) + " · " + m.surahs[n].name, n));
-  say("اختر مجلد المصحف أو ملفًا واحدًا. أول مرة ينزّل النموذج (نحو ٥٦ م.ب) مرة واحدة.");
-  if (!window.showDirectoryPicker) { $("#pick").disabled = true; say("اختيار المجلد يحتاج Chrome أو Edge على الحاسب."); }
-  if (new URLSearchParams(location.search).has("sample")) sample();
-}
-
-function loader() {
-  return loader.p || (loader.p = new Promise((res, rej) => {
-    const sc = document.createElement("script"); sc.src = "https://web.quranlab.ai/4/loader.js"; sc.crossOrigin = "anonymous";
-    sc.onload = res; sc.onerror = () => { loader.p = null; rej(Object.assign(new Error("loader"), { code: "needs_connection" })); }; document.head.append(sc);
-  }));
-}
-/* withModel(fn): the model hears one stretch at a time. One open model takes one session at a time (TajweedError
-   session_open), and the page asks for more at once: the review screen (a going back added by hand) while the queue times
-   or finishes another surah (Ahmad, 11 Dec, al-An'am: «حاولت أضيف الإعادة بيدي رفض», "This model already has an open
-   session"). Each waits for the one before. */
-let modelTurn = Promise.resolve();
-function withModel(fn) { const run = modelTurn.then(fn, fn); modelTurn = run.catch(() => {}); return run; }
-async function ready() {   // one client and one open model for the page
-  if (model) return model;
-  if (!window.QURANLAB_KEY) throw Object.assign(new Error("no key"), { code: "invalid_key" });
-  say("جارٍ تجهيز النموذج…"); await loader();
-  client = client || await QuranLab.TajweedClient.create({ key: window.QURANLAB_KEY });
-  await client.prefetch({ onProgress: (p) => { if (p.bytesTotal) { prog("#prog", p.bytesDone / p.bytesTotal); say("تنزيل النموذج لأول مرة: " + AR(Math.round((p.bytesDone / p.bytesTotal) * 100)) + "٪"); } } });
-  prog("#prog", null); say("جارٍ فتح النموذج…");
-  model = await client.model();
-  try { await model.reference.fetch(); } catch (e) { /* the units are there without the pack in builds that carry them */ }
-  return model;
-}
-
-// For checks (?sample): the model's first sample clip, with no file, and the client's diagnosis.
-async function sample() {
-  try {
-    const m = await ready(), s = await m.listen({ from: m.sampleClips[0] }); let text = "";
-    for await (const ch of s.chunks) text = ch.decoded.text;
-    const d = await client.diagnose(); $("#dev").hidden = false; $("#dev").textContent = "heard: " + text + "\n\n" + JSON.stringify(d, null, 1);
-    window.__tazmin = { heard: text, diagnose: d }; say("جُرّب المقطع النموذجي.");
-  } catch (e) { say(qlSay(e)); window.__tazmin = { error: e && e.code, message: e && e.message }; }
-}
-
-async function plan(surah, basmala, most) {   // the expected units of the surah, ayah by ayah, as the model's reference gives them
-  // (most: only its first ayat, up to that many words, for surahBySound)
-  const ref = model.reference; if (!ref) throw Object.assign(new Error("هذه النسخة من النموذج بلا مرجع للآيات."), { code: "no_reference" });
-  const P = [], pw = [], words = [], list = [];
-  /* The isti'adha (Ahmad, 10 Dec 2026: Badr al-Turki's recordings begin with it; with no place for it, it was timed as the
-     basmala and the basmala as the first ayah, in 104 of 114 surahs). The reference has ayat only, so its units are taken from
-     the ayat that hold its words as it is said: «أَعُوذُ» from al-Falaq 1 (after «قُلْ», before «بِرَبِّ»), and «بِاللَّهِ مِنَ
-     الشَّيْطَانِ الرَّجِيمِ» from an-Nahl 98, the ayah's last four words, read to its stop. Nothing is typed by hand. Words of
-     ayah -1; the alignment may begin after them (entries in timeFile), so a recording without it is timed as before. */
-  for (const [s, a, from, n] of [[113, 1, 1, 1], [16, 98, -4, 4]]) {
-    const u = await ref.units(s, a), printed = WORDS.get(s + ":" + a) || [];
-    if (u.wordCount !== printed.length) throw new Error("مرجع النموذج لا يطابق كلمات " + s + ":" + a);
-    const k0 = from < 0 ? u.wordCount + from : from;
-    for (let w = k0; w < k0 + n; w++) {
-      const id = words.length; words.push({ id, ayah: -1, index: id + 1, text: printed[w] });
-      u.units.forEach((x, k) => { if (x !== BAR && u.words[k] === w) { P.push(x); pw.push(id); } });
-    }
-  }
-  if (basmala && surah !== 1 && surah !== 9) list.push([0, 1, 1]);
-  for (let a = 1; a <= META.surahs[surah].ayahs; a++) list.push([a, surah, a]);
-  for (const [ayah, s, a] of list) {
-    if (most && words.length >= most) break;
-    const u = await ref.units(s, a), printed = WORDS.get(s + ":" + a) || [], extra = Math.max(0, u.wordCount - printed.length), base = words.length;
-    for (let w = 0; w < u.wordCount; w++) { const k = Math.max(0, w - extra); words.push({ id: base + w, ayah, index: k + 1, text: printed[k] || "" }); }
-    u.units.forEach((id, k) => { if (id === BAR) return; P.push(id); pw.push(base + u.words[k]); });
-  }
-  return { P, pw, words };
-}
-/* surahBySound(file): the surah of a recording whose file's name does not say it (Ahmad, 13 Dec: «البرنامج لا يتعرف على
-   السورة تلقائيا ولابد كل مرة أختار اسم السورة»). The timing head hears its first 45 s once, and the opening of every surah
-   (the isti'adha and the basmala, each there or not, then its first ayat, 60 words or the whole surah) is aligned on it as
-   step 10 aligns a take; the surah whose opening fits best is the one shown, and the reviewer can choose another. It only
-   picks what to time: nothing is judged. Returns { surah, next } (next: the one after it). */
-async function surahBySound(file) {
-  await ready();
-  const audio = await TazminAudio.openAudio(file), n = Math.min(audio.length, 45 * RATE), seg = await audio.read(0, n);
-  const h = (await withModel(() => { const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-    for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-    return session.finish(); })).get("timing_log_probs"), head = { frames: h.frames, classes: h.classes, values: h.values };
-  const all = [];
-  for (let s = 1; s <= 114; s++) {
-    const { P, pw, words } = await plan(s, true, 60), { st, unitState } = Tazmin.states(P, pw);
-    const at = (k) => unitState[pw.findIndex((x) => words[x].ayah >= k)] - 1;   // the blank before the first word of ayah k on
-    const entries = [...new Set([at(0), at(1)])];   // after the isti'adha, and after the basmala
-    const whole = words[words.length - 1].ayah === META.surahs[s].ayahs && n === audio.length;
-    all.push({ s, score: Tazmin.take(head, P, st, { start: 0, last: whole, width: WIDTH, back: 0, entries }).score });
-  }
-  all.sort((a, b) => b.score - a.score);
-  return { surah: all[0].s, next: all[1].s };
-}
-
-/* The stages of a timing, in order (Ahmad, 10 Dec: «دائما اعمل الحل الجذري لا المؤقت»). Each file records the version of
-   every stage it went through (doc.stages). When a stage is made better its v goes up here, and a file made before is
-   finished by itself, from the first stage it lacks, when its folder is opened: no button to remember. words is the model
-   over the whole surah (only a new timing gives it); the others work on the file and its sound. A file without stages was
-   made before they were recorded: its words are there, the rest is done again. Changing the shortest pause makes the
-   sentences (and all after them) be done again. A file edited by hand (method "+manual") is never finished by itself: its
-   edits would be lost; the recompute button still does it, keeping the old copy. */
-const STAGES = [
-  // 2: a going back only at a stop, and never into the basmala or the opening letters (10 Dec, 05eb9cd); the files timed
-  // before it (Badr's mushaf, timed while the tool changed, Ahmad: «أعد العمل على المصحف كله») are timed again
-  // 3: the isti'adha before the basmala, when the recording has it (10 Dec, Badr al-Turki: 104 of 114 surahs began early)
-  { key: "words", v: 3, name: "أزمنة الكلمات" },
-  // 2: a dip under 30 ms in the gap between two words no longer hides the silence beside it (an-Nisa 168-169), and the
-  // words' edges at the stops are measured again (EDGES 3), so a stop found so ends its word where the sound ends
-  // 3: the silence level from the recitation alone, the quiet before its first sound and after its last left out (Mustafa
-  // Ismail's al-Fatiha, Ahmad, 17 Dec: one sentence for the whole surah); a file whose sentences come out the same keeps the
-  // stages after it as they are
-  // 4: inside an ayah at no stop mark, a quiet no longer than the reader's own hold of a doubled plosive is that letter's,
-  // not a stop (Muhammad al-Zubaidi's Al 'Imran 72, «وَقَالَت | طَّائِفَةٌ», Ahmad, 21 Dec; Munajjam.holdOf)
-  { key: "sentences", v: 4, name: "الجمل والقص" },
-  { key: "recheck", v: 1, name: "مراجعة الإعادات" },
-  // 2: a place to listen to at an ayah's first word, with no going back, is the stop at the ayah's end (an-Nisa 74, Ahmad)
-  // 3: the going back the timing head fits best, without the measure of lengths (al-Anfal 26, Ahmad)
-  // 4: a silence inside a word read again (Yahfadh al-Shinqiti, al-Baqara 261, Ahmad): its going back is found, with the
-  // words after it, and the word goes when it was not read before the silence; until then it stayed a place to listen to
-  { key: "auto", v: 4, name: "الإعادات التي فاتت النموذج وسكتات رؤوس الآي" },
-  // the words at every stop from the sound again, the goings back added by the two stages before too: they began 0.04-0.28 s
-  // after the voice came back (Ahmad, 10 Dec, az-Zumar 71); with no model, so the files already timed take it at once
-  { key: "edges", v: 1, name: "بدايات الإعادات من الصوت" },
-  // the time between two words of one sentence given to the word whose letter holds it (Ahmad, 10 Dec: «صاحب الحرف»)
-  { key: "gaps", v: 1, name: "سدّ الفجوات بين الكلمات" },
-  // the places to listen to on the words as they end (a gap given to a word can bring a silence inside it), each heard as in
-  // auto; one where the timing head reads the word itself after the silence, no going back, leaves them (Ahmad, 11 Dec,
-  // al-Husary's teaching mushaf: «سكت مضاف قبل كلمة أو بعد كلمة»). Nothing else moves, so a file already timed keeps its times
-  // a going back at a stop that the timing did not see (Ahmad, 11 Dec, Badr al-Turki's al-An'am 6), every sentence heard again
-  { key: "stops", v: 1, name: "الإعادات التي فاتت التزمين عند الوقفات" },
-  // 2: the word read whole and then again, after the silence inside it, is a going back (heardTwice: Badr al-Turki's
-  // al-An'am 6, 99, 130, Ahmad); the places version 1 left are heard again
-  { key: "heard", v: 2, name: "السماع الأخير للسكتات داخل الكلمات" },
-  // the words around every place the timing cut the audio into takes, aligned again on their own: until 11 Dec a take could
-  // not go back past where it began, so a going back just after a cut was squeezed (al-Husary's teaching mushaf, al-Baqara
-  // 168-170, Ahmad: «لخبطة كبيرة»). A file timed since (take_window "behind") has none of it
-  { key: "cuts", v: 1, name: "مراجعة حدود المقاطع" },
-  // the word before a stop the timing head does not hear there, read again in the going back after it, taken away (Ahmad,
-  // 11 Dec, az-Zumar 50 and 35 more in al-Husary's Mu'allim: «عَنْهُم مَّا», the merged meem counted as «مَّا» before the stop)
-  { key: "stopword", v: 1, name: "كلمات الوقف التي لم تُسمع" },
-  // the edges of every stop again, the sound found above the recording's own hiss and through its bursts of 10-20 ms (Ahmad,
-  // 13 Dec, Yahfadh al-Shinqiti's al-Baqara: «لا يقف عند حد الصوت الحقيقي عند بدء الجملة»; EDGES 5). No model
-  { key: "hiss", v: 1, name: "حدود الجمل فوق وشيش التسجيل" },
-];
-const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
-function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
-  const had = doc.stages || { words: 1 };
-  let i = STAGES.findIndex((x) => (had[x.key] || 0) < x.v);
-  if (pauseMs != null && Math.abs((doc.min_pause || 0.3) - pauseMs / 1000) > 1e-9 && (i < 0 || i > 1)) i = 1;
-  return i;
-}
-// edited by hand before the places were recorded (hand_spans): which places is not known, so the whole file is the reviewer's.
-// A file that records its stages came after them (5edcc4c), so an edit by hand would have recorded its places: its "+manual"
-// came from a going back added by autoRepeats (until 10 Dec; 41 of Badr's files, none edited, were never finished so)
-const byHand = (doc) => /manual/.test(doc.method || "") && !Array.isArray(doc.hand_spans) && !doc.stages;
-// the stages a file lacks from index i on (those after it it has are done again only if one of these changes the file)
-const stageNames = (i, doc) => { const had = (doc && doc.stages) || {}; return STAGES.slice(i).filter((x, k) => !doc || !k || (had[x.key] || 0) < x.v).map((x) => x.name).join("، "); };
-/* finishStages: the stages from index from (1 or more) on, each recorded in doc.stages once it is done; one that cannot be
-   done (no connection for the model) stops there with its error, and the file keeps what it had.
-   A stage the file already had at its version is done again only when a stage before it changed the file (Ahmad, 13 Dec:
-   «كل ما فتحت المصحف على البرنامج يقول مراجعة وياخد ساعة»: al-Husary's Mu'allim and al-Qarafi, when «auto» became 4 for
-   one rare place, heard every sentence of every surah again, «stops», though nothing before it had moved). */
-async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
-  let d = doc; const mark = (k) => { d.stages = Object.assign({ words: 1 }, d.stages || {}, { [k]: STAGES.find((x) => x.key === k).v }); };
-  const had = Object.assign({}, doc.stages || {}), sig = (x) => JSON.stringify([x.ayahs.map((a) => (a.words || []).map((w) => [w.word_index, w.start, w.end, !!w.is_repetition])), (x.breath_groups || []).map((g) => [g.start_time, g.end_time, !!g.is_repetition]), x.basmala && x.basmala.words ? x.basmala.words.map((w) => [w.start, w.end]) : null]);
-  const s0 = sig(doc), newPause = Math.abs((doc.min_pause || 0.3) - pauseMs / 1000) > 1e-9;
-  // (the places to listen to are not in it: auto and heard take them away, and nothing after them reads them but heard)
-  // whether stage k is to be done: not had at its version, or the file changed since it came; else only recorded
-  const need = (k) => (had[k] || 0) < STAGES.find((x) => x.key === k).v || (k === "sentences" && newPause) || sig(d) !== s0;
-  const at = (i) => from <= i && (need(STAGES[i].key) || (mark(STAGES[i].key), false));
-  if (at(1)) {   // the shortest pause is the one set now; with a new one the words' edges at the stops are measured again
-    const mp = pauseMs / 1000, same = Math.abs((d.min_pause || 0.3) - mp) < 1e-9;
-    d = Munajjam.regroup(same ? d : Object.assign({}, d, { min_pause: mp }), sil); mark("sentences");
-  }
-  if (at(2)) { if ((d.breath_groups || []).some((g) => g.is_repetition)) { await ready(); d = await recheckBacks(d, await getFile(), sil, audio, onStep); } mark("recheck"); }
-  if (at(3)) { d = await autoRepeats(d, getFile, sil, audio, onStep); mark("auto"); }
-  if (at(4)) { d = Munajjam.regroup(d, sil); mark("edges"); }
-  if (at(5)) { d = Munajjam.closeGaps(d, sil, doc.hand_spans); mark("gaps"); }
-  if (at(6)) { await ready(); d = await missedBacks(d, await getFile(), sil, audio, onStep); mark("stops"); }
-  if (at(7)) {
-    if (from > 3) delete d.no_going_back;   // left by an earlier version: heard again
-    d = await autoRepeats(d, getFile, sil, audio, onStep); mark("heard");
-  }
-  if (at(8)) { d = await mendCuts(d, getFile, sil, audio, onStep); mark("cuts"); }
-  if (at(9)) { d = await stopWords(d, getFile, sil, audio, onStep); mark("stopword"); }
-  if (at(10)) { d = Munajjam.closeGaps(Munajjam.regroup(d, sil), sil, doc.hand_spans); mark("hiss"); }
-  // the places the reviewer changed by hand stay as the reviewer left them
-  if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
-  return d;
-}
-/* One file: takes of about five minutes cut where it is quietest, each heard by the model and aligned from where the one
-   before ended; then the spoken words in time order, with every going back. */
-async function timeFile(file, surah, o, onStep, reopen) {
-  await ready();
-  const audio = await TazminAudio.openAudio(file, reopen), { P, pw, words } = await plan(surah, o.basmala), { st } = Tazmin.states(P, pw);
-  // never gone back to: the basmala and the opening letters (a blank before such a word)
-  const entry = Tazmin.states(P, pw).unitState[pw.findIndex((x) => words[x].ayah >= 0)] - 1;   // the blank after the isti'adha
-  const fixed = new Uint8Array(st.length); for (let s = 0; s + 1 < st.length; s++) if (st[s] < 0 && st[s + 1] >= 0) { const x = words[pw[st[s + 1]]]; if (Munajjam.fixedWord(surah, x.ayah, x.index)) fixed[s] = 1; }
-  // a going back begins only where the reader stopped (Ahmad, 10 Dec: «التكرار عادة يكون بين جملتين وبينهما سكت»): inside a
-  // quiet as long as the places to listen to ask (the shortest pause, at most 0.3 s), or within 0.1 s after it
-  const dq = Math.min(o.pauseMs / 1000, 0.3);
-  const visits = [], cutsAt = []; let state = 0, begin = Math.round((o.fromS * RATE) / HOP) * HOP, k = 0;
-  const levels = []; for (let i = 0; i < begin / 160; i++) levels.push(-120);   // the loudest sample of every 10 ms, in dB: where the reader is quiet
-  const takes = Math.max(1, Math.ceil((audio.length - begin) / HOP / TAKE_FRAMES));
-  while (begin < audio.length) {
-    while (paused && !cancelled) await new Promise((r) => setTimeout(r, 300));
-    if (cancelled) throw Object.assign(new Error("أُلغي"), { code: "cancelled" });
-    const left = audio.length - begin, last = left <= (TAKE_FRAMES + SEARCH) * HOP;
-    let seg;
-    if (last) seg = await audio.read(begin, left);
-    else {
-      const win = await audio.read(begin, (TAKE_FRAMES + SEARCH) * HOP); let best = TAKE_FRAMES, bv = Infinity;
-      const e = (f) => { let s = 0; for (let i = f * HOP; i < (f + 1) * HOP; i++) s += win[i] * win[i]; return s; };
-      const E = []; for (let f = TAKE_FRAMES - SEARCH; f < TAKE_FRAMES + SEARCH; f++) E.push(e(f));
-      for (let j = 0; j + 5 <= E.length; j++) { const v = E[j] + E[j + 1] + E[j + 2] + E[j + 3] + E[j + 4]; if (v < bv) { bv = v; best = TAKE_FRAMES - SEARCH + j + 2; } }
-      seg = win.subarray(0, best * HOP);
-    }
-    for (let i = 0; i + 160 <= seg.length; i += 160) { let m = 0; for (let j = i; j < i + 160; j++) { const v = Math.abs(seg[j]); if (v > m) m = v; } levels.push(Math.max(-120, 20 * Math.log10(m + 1e-12))); }
-    k += 1; onStep("المقطع " + AR(k) + " من نحو " + AR(takes) + ": النموذج يسمع…", Math.min(1, begin / audio.length));
-    let session = null;
-    const heads = await withModel(async () => { session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-      for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-      return session.finish(); }), h = heads.get("timing_log_probs");
-    onStep("المقطع " + AR(k) + ": حساب الأزمنة…", Math.min(1, begin / audio.length));
-    let backAt = null;
-    if (o.back && o.stopsOnly !== false) {
-      const sil = Munajjam.silences(levels), t0 = begin / RATE; backAt = new Uint8Array(h.frames);
-      if (sil) sil.quiet(t0, t0 + seg.length / RATE, dq).forEach(([a, b]) => { for (let f = Math.max(0, Math.floor((a - t0) * 50)); f < Math.min(h.frames, Math.ceil((b + 0.1 - t0) * 50)); f++) backAt[f] = 1; });
-      else backAt = null;
-    }
-    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt, entries: state === 0 ? [entry] : null });
-    const off = begin / HOP; r.visits.forEach(([s, a, b]) => visits.push([s, off + a, off + b]));
-    // the ayat this take recited, as this page aligned them (the SDK then does not search for them itself)
-    const ay = r.visits.filter((v) => st[v[0]] >= 0).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
-    if (ay.length) try { session.reportRecited(surah, Math.min(...ay), Math.max(...ay)); } catch (e) { console.warn("[tazmin] reportRecited", e); }
-    state = r.end; begin += seg.length; if (last) break;
-    cutsAt.push(Math.round((begin / RATE) * 1000) / 1000);
-  }
-  const sp = Tazmin.spoken(visits, st, pw), ms = (f) => f * FRAME_MS;
-  const spoken = sp.words.map((w) => Object.assign({}, words[w.word], { start: ms(w.start), end: ms(w.end), back: w.back }));
-  const got = new Set(sp.words.map((w) => w.word)), notTimed = words.filter((w) => w.ayah >= 0 && !got.has(w.id));   // the isti'adha may not be there at all
-  onStep("بصمة الملف (SHA-256)…", 1);
-  const sha = await TazminAudio.sha256(file, null, reopen);
-  let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
-  doc.stages = { words: STAGES[0].v, sentences: STAGES[1].v };
-  doc.take_cuts = cutsAt; doc.take_window = "behind";   // where the takes were cut; each later take could go back past its start (align.js)
-  doc = await finishStages(doc, 2, async () => file, audio, Munajjam.silences(levels), o.pauseMs, (t) => onStep(t, 1));
-  if (o.review) await TazminReview.review({ doc, audio, model, client, surah, withModel, engineUrl: new URL("engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
-  return doc;
-}
-
-async function mp3Warn(file) {   // what the player will do with this MP3's times (the times themselves come from the sound)
-  if (!/\.mp3$/i.test(file.name)) return null;
-  const p = await Mp3Header.probe(file); if (!p) return null;
-  if (!p.header) return p.vbr ? "ملف MP3 متغيّر المعدّل (VBR) بلا ترويسة طول: الأزمنة صحيحة لأنها حُسبت من الصوت، لكن المشغّلات تقدّر مدته وقد يقع القفز فيه بعيدًا عن موضعه. الترويسة («أضف الترويسة لملفات MP3») تصحّح المدة، ويبقى القفز تقريبيًا؛ للدقة استعمل WAV أو MP3 ثابت المعدّل." : "ملف MP3 ثابت المعدّل بلا ترويسة طول: الأزمنة والقفز صحيحان، والترويسة («أضف الترويسة لملفات MP3») تضمن أن تعرف كل المشغّلات مدته.";
-  return p.vbr ? "ملف MP3 متغيّر المعدّل (VBR): الأزمنة صحيحة، لكن القفز في المشغّلات تقريبي (يقع قبل الموضع أو بعده بأجزاء من الثانية). للمراجعة الدقيقة استعمل WAV أو MP3 ثابت المعدّل." : null;
-}
-
-// the folder
-// the surah of a file: a number at the start (leading zeros allowed: 1, 001, 0100), else one at the end (_036, -036, 036),
-// else the surah's name in the file's name (the longest that fits, so that «النساء» is not taken for «الناس»)
-const norm = (t) => t.replace(/[ً-ٰٟـ]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
-const surahOf = (name) => {
-  const base = name.replace(/\.\w+$/, ""), m = base.match(/^\s*0*(\d{1,3})(?!\d)/) || base.match(/(?:^|[_\-\s])0*(\d{1,3})\s*$/), n = m ? +m[1] : 0;
-  if (n >= 1 && n <= 114) return n;
-  const t = norm(base); let best = 0, len = 0;
-  for (let k = 1; k <= 114; k++) { const s = norm(META.surahs[k].name), at = t.indexOf(s); if (s.length > len && at >= 0 && /^$|[\s_-]$/.test(t.slice(at - 1, at)) && /^$|^[\s_-]/.test(t.slice(at + s.length, at + s.length + 1))) { best = k; len = s.length; } }
-  return best;
-};
-async function pick() {
-  try { dirHandle = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { return; }
-  queue = [];
-  for await (const [name, h] of dirHandle.entries()) if (h.kind === "file" && AUDIO.test(name)) queue.push({ name, h, surah: surahOf(name), state: "wait", note: "" });
-  queue.sort((a, b) => a.surah - b.surah || a.name.localeCompare(b.name));
-  if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
-  const out = await outDir(false);
-  if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) {
-    q.state = "had"; q.note = "مزمّنة من قبل";
-    try {
-      const doc = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text()), i = lacking(doc, opts().pauseMs);
-      // words 2 to 3 is the isti'adha alone: a recording that does not begin with it times the same, so the opening is heard first
-      const op = i === 0 && (doc.stages || {}).words === 2, j = op ? lacking(Object.assign({}, doc, { stages: Object.assign({}, doc.stages, { words: 3 }) }), opts().pauseMs) : i;
-      if (op && !byHand(doc)) { q.state = "old"; q.opening = true; q.from = j < 0 ? STAGES.length : j; q.note = "تنقصها: فحص الاستعاذة في أولها" + (j < 0 ? "" : "، " + stageNames(j, doc)); }
-      else if (i === 0) { q.state = "wait"; q.redo = true; q.note = "زُمّنت قبل آخر تحسين لأزمنة الكلمات؛ " + ((doc.hand_spans || []).length ? "المواضع التي عدّلتها بيدك تبقى، و" : "") + "النسخة القديمة تُحفظ"; }
-      else if (i > 0 && byHand(doc)) q.hand = true, q.note = "عدّلتها بيدك، فلم تُكمَل وحدها كي لا تضيع تعديلاتك. تنقصها: " + stageNames(i, doc);
-      else if (i > 0) { q.state = "old"; q.from = i; q.note = "تنقصها: " + stageNames(i, doc); }
-    } catch (e) { console.warn("[tazmin] stages", q.name, e); }
-  }
-  paintQueue(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
-  (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
-  const nT = queue.filter((q) => q.surah && q.state === "wait").length, nO = queue.filter((q) => q.state === "old").length;
-  $("#start").hidden = !nT && $("#skip").checked;
-  say(!queue.length ? "لم أجد في المجلد ملفات صوتية." : nO && $("#skip").checked ? "تُكمَل الآن مراحل " + AR(nO) + " سورة زُمّنت من قبل." + (nT ? " وبعدها اضغط «ابدأ تزمين المجلد» لتزمين " + AR(nT) + " سورة." : "")
-    : nT ? "اضغط «ابدأ تزمين المجلد» لتزمين " + AR(nT) + " سورة." : "كل السور مزمّنة ومراحلها مكتملة. اختر سورة في «المراجعة».");
-  // the files made before the stages they lack are finished at once, by themselves (not when the reviewer asked for them
-  // all to be timed again: then «ابدأ» does it)
-  if ($("#skip").checked && queue.some((q) => q.state === "old")) runQueue(true);
-}
-async function outDir(create, base = dirHandle) { try { return await base.getDirectoryHandle($("#outname").value.trim() || "alignments_tajweedformer", { create }); } catch (e) { return null; } }
-// a surah's timing written in its folder, a folder's or one file's alike: timed again, the file before is kept, and the
-// places changed by hand in it stay as they were
-async function writeTimed(out, surah, doc) {
-  const nm = outFile(surah); let d = doc;
-  if (await exists(out, nm)) {
-    const old = JSON.parse(await (await (await out.getFileHandle(nm)).getFile()).text());
-    await keepOld(out, nm, old);
-    if ((old.hand_spans || []).length) { const st = doc.stages; d = Munajjam.keepHand(doc, old, old.hand_spans); d.stages = st; }
-  }
-  const fh = await out.getFileHandle(nm, { create: true }), w = await fh.createWritable(); await w.write(fileText(d)); await w.close();
-  return { fh, doc: d };
-}
-async function exists(dir, name) { try { await dir.getFileHandle(name); return true; } catch (e) { return false; } }
-const STATE = { wait: ["في الانتظار", ""], had: ["✓ مزمّنة من قبل", "st-done"], old: ["◐ تنقصها مراحل", "st-run"], run: ["⏳ تُزمَّن الآن", "st-run"], done: ["✓ تمّت", "st-done"], err: ["✗ خطأ", "st-err"], skip: ["⤼ تُركت", ""] };
-// what the list shows of each file, with a sign and a word each (not colour alone)
-const KIND = { todo: "○ لم تُزمَّن", redo: "↻ تُزمَّن من جديد", run: "⏳ يعمل الآن", old: "◐ تنقصها مراحل", hand: "✎ عدّلتها بيدك", done: "✓ مكتملة", err: "✗ خطأ" };
-const kindOf = (q) => (q.state === "run" ? "run" : q.state === "wait" && q.redo ? "redo" : q.state === "err" ? "err" : q.state === "old" ? "old" : q.state === "had" && q.hand ? "hand" : q.state === "had" || q.state === "done" ? "done" : "todo");
-const timed = (q) => q.surah && ["had", "done", "old"].includes(q.state);
-const digits = (t) => t.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-function paintQueue() {
-  const f = digits($("#qfind").value.trim()), k = $("#qfilter").value;
-  const show = queue.filter((q) => (!k || kindOf(q) === k) && (!f || (q.surah && (String(q.surah) === f || norm(META.surahs[q.surah].name).includes(norm(f)))) || q.name.includes(f)));
-  const t = document.createElement("table");
-  t.innerHTML = "<thead><tr><th>السورة</th><th>الحال</th><th>المدة</th><th>ملاحظة</th><th></th></tr></thead>";
-  const tb = document.createElement("tbody");
-  show.forEach((q) => {
-    const tr = document.createElement("tr"), kd = kindOf(q), cls = { run: "st-run", old: "st-run", hand: "st-run", done: "st-done", err: "st-err" }[kd] || "";
-    tr.innerHTML = `<td>${q.surah ? AR(q.surah) + " · " + META.surahs[q.surah].name : "؟ (لم أعرف رقمها من الاسم)"}<div class="nm" dir="ltr" style="text-align:right">${q.name}</div></td><td class="${cls}">${KIND[kd]}</td><td>${q.len ? hm(q.len) : ""}</td><td>${q.note || ""}</td><td></td>`;
-    tr.firstChild.querySelector(".nm").className = "hint";
-    if (timed(q)) { const b = document.createElement("button"); b.textContent = "✎ راجع"; b.onclick = () => { $("#qdlg").close(); review(q); }; tr.lastChild.append(b); }
-    tb.append(tr);
-  });
-  t.append(tb); $("#queue").innerHTML = ""; $("#queue").append(show.length ? t : Object.assign(document.createElement("p"), { className: "hint", textContent: "لا سور هنا." }));
-  // the summary: one pill a kind, each opening the list on it
-  const sum = $("#qsum"); sum.innerHTML = ""; sum.hidden = !queue.length; $("#qopen").hidden = !queue.length;
-  if (queue.length) {
-    sum.append(Object.assign(document.createElement("span"), { textContent: "في المجلد " + AR(queue.length) + " سورة:" }));
-    Object.keys(KIND).forEach((kk) => { const n = queue.filter((q) => kindOf(q) === kk).length; if (!n) return;
-      const b = document.createElement("button"); b.className = "pill"; b.textContent = KIND[kk] + " " + AR(n); b.onclick = () => { $("#qfilter").value = kk; paintQueue(); $("#qdlg").showModal(); }; sum.append(b); });
-  }
-  // the surahs to review
-  const sel = $("#revpick"), was = sel.value, list = queue.filter(timed);
-  sel.innerHTML = ""; sel.disabled = $("#revgo").disabled = !list.length;
-  if (!list.length) sel.append(new Option(queue.length ? "لا سورة مزمّنة بعد" : "اختر مجلد المصحف أولًا", ""));
-  list.forEach((q) => sel.append(new Option(AR(q.surah) + " · " + META.surahs[q.surah].name + "  " + KIND[kindOf(q)].split(" ")[0], q.name)));
-  if (list.some((q) => q.name === was)) sel.value = was;
-}
-async function runQueue(onlyOld) {
-  if (busy) return; busy = true; cancelled = false; paused = false;
-  $("#start").disabled = true; $("#pausebtn").hidden = false; $("#cancel").hidden = false;
-  let lock = null; try { lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the computer may sleep */ }
-  const o = opts(), out = await outDir(true), skip = $("#skip").checked;
-  // the files lacking stages first (each a few minutes), then the ones to time
-  const todo = queue.filter((q) => q.surah && q.state === "old" && skip).concat(onlyOld === true ? [] : queue.filter((q) => q.surah && !((q.state === "had" || q.state === "old") && skip) && q.state !== "done"));
-  let n = 0; prog("#total", 0); const run0 = performance.now(), ticker = setInterval(() => paintEta(run0), 5000); paintEta(run0);
-  for (const q of todo) {
-    if (cancelled) break;
-    let fin = q.state === "old" && skip;
-    q.state = "run"; q.finishing = fin; q.note = fin ? "تُكمَل مراحلها" : ""; paintQueue(); const t0 = performance.now();
-    try {
-      if (fin && q.opening) {
-        say(META.surahs[q.surah].name + " — فحص الاستعاذة في أولها…");
-        const d0 = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text());
-        if (await istiadhaIn(d0, await q.h.getFile())) { fin = false; q.finishing = false; q.opening = false; q.redo = true; q.note = "في أولها استعاذة: تُزمَّن من جديد"; paintQueue(); }
-      }
-      if (fin) { const d = await finishFile(q, out, o); q.state = "done"; q.finishing = false; q.note = "✓ أُكملت مراحلها: " + AR(d.total_breath_groups) + " جملة، " + AR(d.total_repetitions) + " رجوع — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث"; n += 1; prog("#total", n / todo.length); paintQueue(); continue; }
-      const file = await q.h.getFile();
-      if (q.len == null) q.len = await lengthOf(file);
-      const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); q.part = o.review ? (/المراجعة/.test(t) ? SPEED.time / (SPEED.time + SPEED.review) + (p || 0) * SPEED.review / (SPEED.time + SPEED.review) : (p || 0) * SPEED.time / (SPEED.time + SPEED.review)) : p || 0; }, () => q.h.getFile());
-      ran.audio += doc.audio_duration || q.len || 0; ran.secs += (performance.now() - t0) / 1000;
-      await writeTimed(out, q.surah, doc);
-      q.state = "done"; q.redo = false; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
-    } catch (e) { console.error(e); const was = q.finishing ? "old" : "wait"; q.finishing = false; if (e.code === "cancelled") { q.state = was; break; } q.state = "err"; q.note = qlSay(e); }
-    n += 1; prog("#total", n / todo.length); paintQueue();
-  }
-  clearInterval(ticker); paintEta();
-  if (lock) lock.release().catch(() => {});
-  busy = false; prog("#prog", null); $("#start").disabled = false; $("#pausebtn").hidden = true; $("#cancel").hidden = true;
-  const left = queue.filter((q) => q.state === "wait" && q.surah).length;
-  say(cancelled ? "أُلغي الطابور." : "انتهى: " + AR(queue.filter((q) => q.state === "done").length) + " سورة زُمّنت أو أُكملت مراحلها الآن. الملفات في مجلد «" + ($("#outname").value || "alignments_tajweedformer") + "»." + (onlyOld === true && left ? " بقي " + AR(left) + " ملفًا لم يُزمَّن: اضغط «ابدأ تزمين المجلد»." : ""));
-}
-/* finishFile: the stages a file made before lacks (q.from on), from its sound; the copy before is kept in
-   «قبل_إعادة_الحساب» (the first one kept stays: the file before any of this). */
-async function finishFile(q, out, o) {
-  const fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text());
-  const nm = META.surahs[q.surah].name, step = (t) => say(nm + " — إكمال المراحل: " + t);
-  step("قراءة الصوت…");
-  const audio = await TazminAudio.openAudio(await q.h.getFile(), () => q.h.getFile());
-  const sil = Munajjam.silences(Munajjam.levelsOfPeaks(await audio.peaks((p) => { step("قراءة الصوت " + AR(Math.round(p * 100)) + "٪"); prog("#prog", p); })));
-  if (!sil) throw Object.assign(new Error("الصوت قصير جدًا"), { code: "short" });
-  if (q.opening && (doc.stages || {}).words === 2) doc.stages = Object.assign({}, doc.stages, { words: 3 });   // no isti'adha in it (istiadhaIn)
-  const nd = await finishStages(doc, Math.max(1, q.from || 1), () => q.h.getFile(), audio, sil, o.pauseMs, step);
-  await keepOld(out, outFile(q.surah), doc);
-  const w = await fh.createWritable(); await w.write(fileText(nd)); await w.close();
-  return nd;
-}
-async function keepOld(out, nm, doc) {
-  const keep = await out.getDirectoryHandle("قبل_إعادة_الحساب", { create: true });
-  if (await exists(keep, nm)) return;
-  const w = await (await keep.getFileHandle(nm, { create: true })).createWritable(); await w.write(JSON.stringify(doc, null, 1)); await w.close();
-}
-async function review(q) {
-  const out = await outDir(false), fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text()), file = await q.h.getFile();
-  openEditor(doc, file, async (d) => { const w = await fh.createWritable(); await w.write(fileText(d)); await w.close(); });
-}
-/* alignRepeat: the times of words read again (a going back), from the stretch t0-t1 seconds alone: the timing head over that
-   audio, and step 10 of the engine with those words as the reading (align.js, no going back inside). seq [{ ayah_number,
-   word_index }]; returns [start, end] in seconds for each, or null where a word got no frame. With cands (a list of such
-   readings) the head is heard once and each is aligned on it: [{ times, score }], score the path's summed log probability,
-   all of one stretch, so the reading that fits the timing head best has the highest. */
-const planCache = new Map();
-async function alignStretch(file, surah, basmala, cands, t0, t1, audioIn) {
-  await ready();
-  const key = surah + ":" + basmala; if (!planCache.has(key)) planCache.set(key, plan(surah, basmala));
-  const pl = await planCache.get(key);
-  const audio = audioIn || await TazminAudio.openAudio(file), a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
-  const h = (await withModel(() => { const session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-    for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-    return session.finish(); })).get("timing_log_probs"), head = { frames: h.frames, classes: h.classes, values: h.values };
-  const at = (f) => a / RATE + (f * FRAME_MS) / 1000, cl = (v) => Math.max(t0, Math.min(t1, v));   // the head can give a frame past the end
-  return cands.map((seq) => {
-    const P = [], pw = [];
-    seq.forEach((w, j) => pl.P.forEach((p, i) => { const x = pl.words[pl.pw[i]]; if (x.ayah === w.ayah_number && x.index === w.word_index) { P.push(p); pw.push(j); } }));
-    if (new Set(pw).size !== seq.length) return { times: seq.map(() => null), score: -Infinity };
-    const { st } = Tazmin.states(P, pw), r = Tazmin.take(head, P, st, { start: 0, last: true, width: WIDTH, back: 0 }), sp = Tazmin.spoken(r.visits, st, pw);
-    return { times: seq.map((_, j) => { const w = sp.words.find((x) => x.word === j); return w ? [cl(at(w.start)), cl(at(w.end))] : null; }), score: r.score };
-  });
-}
-async function alignRepeat(file, surah, basmala, seq, t0, t1) {
-  const [r] = await alignStretch(file, surah, basmala, [seq], t0, t1);
-  if (r.score === -Infinity && r.times.every((t) => !t)) throw new Error("لم أجد أصوات بعض الكلمات في مرجع النموذج");
-  return r.times;
-}
-/* findRepeat: the going back at a silence inside one word's time (a place to listen to, munajjam.js doubts). X the word
-   { ayah_number, word_index, start, end }, t0 where the sound comes back, qs where the silence began. The reading after the
-   silence is one of: from one of the 15 words before X (or X itself) up to X, with the word after X too, so the stretch ends
-   where a word truly ends; or, when the word after X is already read again (the model caught the going back late, at-Tawba
-   94 and 100), from one of them up to the word before that one. Each is aligned on that stretch (alignStretch), and two
-   measures each pick one: the reading the timing head fits best, and the reading whose words, as they were read the first
-   time, last as long as the stretch. agree is whether they picked the same (Ahmad's at-Tawba and al-Anfal: 6 of 6). With
-   restart { ayah_number, word_index } (the reviewer's choice) that reading alone. Returns { seq, times, next, agree, byScore,
-   byLength } or null when no reading can be made there. */
-async function findRepeat(doc, file, X, t0, qs, restart, audio) {
-  const flat = []; if (doc.basmala && doc.basmala.words) doc.basmala.words.forEach((w) => flat.push(Object.assign({ ayah_number: 0 }, w)));
-  doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
-  const xi = flat.findIndex((w) => w.ayah_number === X.ayah_number && w.word_index === X.word_index && Math.abs(w.start - X.start) < 0.05);
-  if (xi < 0) return null;
-  const x = flat[xi], nx = flat[xi + 1], fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
-  if (fx(x)) return null;
-  // X read again (a going back already there, its word chosen again): the words before it in the mushaf, not in time, which
-  // after the stop it went back from run past it (al-Baqara 266, Badr al-Turki: «الْأَنْهَارُ» read again after itself)
-  const tx = (w) => w.ayah_number * 10000 + w.word_index;
-  const before = flat.slice(0, xi).filter((w) => !w.is_repetition && !fx(w) && (!x.is_repetition || tx(w) < tx(x))).slice(-15).concat([x]);
-  let e = before.length - 1, t1 = x.end, follow = null;
-  // the word after already read again: the model caught this going back late (at-Tawba 94), so it ends before that word;
-  // but X itself read again is inside a going back already there, and the words after it go on with it (Yahfadh
-  // al-Shinqiti, al-Baqara 261: «حَبَّةٍ أَنبَتَتْ سَبْعَ سَنَابِلَ» read again, a silence inside «حَبَّةٍ»)
-  if (nx && nx.is_repetition && !x.is_repetition) { e = before.findIndex((w) => w.ayah_number === nx.ayah_number && w.word_index === nx.word_index) - 1; }
-  else if (nx) { follow = nx; t1 = nx.end; }
-  if (e < 0 || t1 - t0 < 0.1) return null;
-  let js = []; for (let j = 0; j <= e; j++) js.push(j);
-  if (restart) js = js.filter((j) => before[j].ayah_number === restart.ayah_number && before[j].word_index === restart.word_index);
-  if (!js.length) return null;
-  const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
-  const seqs = js.map((j) => before.slice(j, e + 1).map(ref));
-  const res = await alignStretch(file, doc.surah_number, !!doc.basmala, seqs.map((q) => (follow ? q.concat([ref(follow)]) : q)), t0, t1, audio);
-  const stretch = x.end - t0;   // the word after keeps as long as it was: the same on both sides
-  const len = js.map((j) => before.slice(j, e + 1).reduce((a, w) => a + (w === x ? qs - x.start : w.end - w.start), 0));
-  const ok = (k) => res[k].times.every((t) => t && t[1] > t[0]);
-  let bS = -1, bL = -1; js.forEach((_, k) => { if (!ok(k)) return; if (bS < 0 || res[k].score > res[bS].score) bS = k; if (bL < 0 || Math.abs(len[k] - stretch) < Math.abs(len[bL] - stretch)) bL = k; });
-  if (bS < 0) return null;
-  const tm = res[bS].times, n = seqs[bS].length;
-  const all = js.map((j, k) => ({ word: before[j].word, n: seqs[k].length, score: Math.round(res[k].score), len: +len[k].toFixed(2), aligned: ok(k) ? +(res[k].times[seqs[k].length - 1][1] - t0).toFixed(2) : null }));
-  // X read again with a silence inside it: whether X was read before the silence (the going back went back twice) or that
-  // time is the end of the word before, the going back begun after the silence (Yahfadh al-Shinqiti, al-Baqara 261):
-  // heardTwice tells, as for a word read once; replace says X's reading goes (Munajjam.repeatWords opt.replace)
-  const replace = !!x.is_repetition && (qs <= x.start + 0.02 || !(await heardTwice(doc, file, audio, Object.assign({}, x, { quiet: [qs, t0] }))));
-  return { all, stretch: +stretch.toFixed(2), seq: seqs[bS], times: tm.slice(0, n), next: follow ? Object.assign(ref(follow), { start: follow.start, to: tm[n] }) : null, agree: bS === bL, byScore: seqs[bS][0], byLength: seqs[bL][0], replace };
-}
-/* recheckBacks: a second look at every going back the timing found (Ahmad, 10 Dec, at-Tawba: the timing head went back at
-   2-3 where the sheikh did not, and to تُرَدُّونَ at 94 where he went back to ثُمَّ). For each sentence that begins with
-   one, the stretch from its start to its end is aligned again on its own, as each reading it may be: no going back at all
-   (the words after the stop), or a going back to one of the 15 words before the stop; the reading the timing head fits
-   best is kept (Ahmad's ears at at-Tawba 2-3, 4, 16, 94: right at all four, where the measure of lengths missed 16).
-   The stretch begins at the last stop before it: a going back comes after a stop (Ahmad), and one the timing placed with
-   no stop before it was caught late or was never there. */
-async function recheckBacks(doc, file, sil, audio, onStep) {
-  if (!sil) return doc;
-  const dq = Math.min(doc.min_pause || 0.3, 0.3), ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
-  const fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
-  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
-  // each sentence that begins a going back, to the end of the first sentence from it that ends in a word read for the first
-  // time: the reading has gone on past the words read again (al-Maida 32 and 76, Ahmad: «يدمج كل الكلمات المعادة ويجعلها في
-  // زمن أول كلمة»: the sentence ended inside the going back, and the words read again were squeezed into it)
-  const G = doc.breath_groups || [], f0 = flatOf(doc), spans = [];
-  G.forEach((g, gi) => { if (!g.is_repetition) return; let e = g.end_time;
-    for (let h = gi; h < G.length; h++) { const ws = f0.filter((w) => w.start >= G[h].start_time - 0.02 && w.start < G[h].end_time + 0.02); e = G[h].end_time; if (ws.length && !ws[ws.length - 1].is_repetition) break; }
-    spans.push([g.start_time, e]); });
-  const log = []; let covered = -1;
-  for (const [i, [t0, t1]] of spans.entries()) {
-    if (t0 < covered) continue;
-    if (onStep) onStep("مراجعة الإعادة " + AR(i + 1) + " من " + AR(spans.length) + "…");
-    try {
-      const flat = flatOf(doc);
-      const text = flat.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
-      const ti = (w) => text.findIndex((x) => x.ayah_number === w.ayah_number && x.word_index === w.word_index);
-      // the stretch begins where the last silence before the going back ends: just before it, or, where the timing put it with
-      // none before it (caught late, at-Tawba 16 and 94, or never there), at the stop the reading truly went on or back from
-      const q = sil.quiet(t0 - 30, t0 + 0.02, dq).pop(); if (!q) continue;
-      const s0 = Math.min(q[1], t0);
-      if ((doc.hand_spans || []).some(([x, y]) => t1 > x && s0 < y)) continue;   // a place changed by hand
-      const k0 = flat.findIndex((w) => w.start >= s0 - 0.02); if (k0 <= 0) continue;
-      let k = k0 - 1; while (k >= 0 && flat[k].is_repetition) k -= 1; if (k < 0) continue;
-      const P = flat[k], inG = flat.filter((w) => w.start >= s0 - 0.02 && w.start < t1), L = inG[inG.length - 1], first = inG.find((w) => w.is_repetition) || inG[0];
-      const pT = ti(P), lT = ti(L); if (pT < 0 || lT < pT || fx(first)) continue;
-      const F = text.slice(pT + 1, lT + 1), no = (n) => Array(n).fill(false), yes = (n) => Array(n).fill(true);
-      // the readings: none going back; going back at the stop to one of the 15 words before it; or going back after a word of
-      // the stretch that a silence follows before the next word read the first time, to one of the 15 words up to it
-      const cands = []; if (F.length) cands.push({ back: null, after: P, seq: F, rep: no(F.length) });
-      const backs = (upto, head, tail, after) => upto.forEach((w, j) => { const ch = upto.slice(j); if (ch.some(fx)) return;
-        cands.push({ back: w, after, seq: head.concat(ch, tail), rep: no(head.length).concat(yes(ch.length), no(tail.length)) }); });
-      backs(text.slice(Math.max(0, pT - 14), pT + 1), [], F, P);
-      F.forEach((f, j) => { if (j === F.length - 1 || !sil.quiet(f.end, F[j + 1].start, dq).length) return;
-        backs(text.slice(Math.max(0, pT + 1 + j - 14), pT + 2 + j), F.slice(0, j + 1), F.slice(j + 1), f); });
-      const res = await alignStretch(file, doc.surah_number, !!doc.basmala, cands.map((c) => c.seq.map(ref)), s0, t1, audio);
-      let b = -1; res.forEach((r, c) => { if (r.times.every((t) => t && t[1] > t[0]) && (b < 0 || r.score > res[b].score)) b = c; });
-      if (b < 0) continue;
-      covered = t1;
-      const C = cands[b], was = first.is_repetition ? first : null, now = C.back, nb = C.rep.filter(Boolean).length;
-      const words = C.seq.map((w, j) => Object.assign(ref(w), { start: res[b].times[j][0], end: res[b].times[j][1], is_repetition: C.rep[j] }));
-      // the same going back: its words take their times from this look too (the timing head over the whole surah can put
-      // them all in one word's time: at-Tawba 16, مِن and دُونِ 0.06 s each, Ahmad), unless they are already where it puts them
-      const same = was && now && was.ayah_number === now.ayah_number && was.word_index === now.word_index;
-      if (same && words.every((w, j) => { const o = inG[j]; return o && o.ayah_number === w.ayah_number && o.word_index === w.word_index && !!o.is_repetition === w.is_repetition && Math.abs(o.start - w.start) < 0.03 && Math.abs(o.end - w.end) < 0.03; })) continue;
-      const nd = Munajjam.replaceStretch(doc, s0, t1, words); if (!nd) continue;
-      if (!same) nd.repeats_added = (nd.repeats_added || []).concat([{ by: "recheck", at: Math.round((words.find((w) => w.is_repetition) || words[0]).start * 1000) / 1000, restart: now ? ref(now) : null, was: was ? ref(was) : null, words: nb, inside: ref(C.after) }]);
-      doc = nd; log.push([t0, was && was.word, now && now.word, same]);
-    } catch (e) { console.warn("[tazmin] recheckBacks", t0, e); }
-  }
-  window.__recheckLog = log;   // for checks in the browser
-  return log.length ? Munajjam.regroup(doc, sil) : doc;
-}
-/* autoRepeats: at each place to listen to, the going back the timing head fits best is added (by "auto"), as recheckBacks
-   keeps it: Ahmad's ears found it right at at-Tawba 2-3, 4, 16, 94 and al-Anfal 26, where the measure of lengths missed
-   at-Tawba 16 and al-Anfal 26 (until 10 Dec both measures had to agree, and al-Anfal 26 stayed a place to listen to). When
-   it fits best with no going back (the word itself read once after the silence: an-Nisa 74, 81, 91), at the first word
-   of an ayah that is the stop at the ayah's end (Munajjam.ayahStop); elsewhere it stays a place to listen to. */
-async function autoRepeats(doc, getFile, sil, audio, onStep) {
-  if (!sil) return doc;
-  // the places as the words are now, each looked at once (one moved by what is done at another is found again); nothing
-  // moves but what a going back or an ayah's stop moves
-  const seen = new Set(), key = (d) => d.ayah_number + ":" + d.word_index + ":" + d.quiet[0]; let file = null, n = 0;
-  for (;;) {
-    const d = Munajjam.doubtsOf(doc, sil).find((x) => !seen.has(key(x))); if (!d || n > 1000) break;
-    seen.add(key(d)); n += 1;
-    if (onStep) onStep("إعادة محتملة " + AR(n) + ": آية " + AR(d.ayah_number) + "…");
-    if ((doc.hand_spans || []).some(([x, y]) => d.end > x && d.start < y)) continue;   // a place changed by hand
-    try {
-      if (!file) { await ready(); file = await getFile(); }
-      const f = await findRepeat(doc, file, d, d.quiet[1], d.quiet[0], null, audio);
-      // the reading the timing head fits best (al-Anfal 26, Ahmad: back to فَآوَاكُمْ, -41 against -83, where the lengths
-      // picked وَأَيَّدَكُم); read again from the word itself is the word read once after the silence: no going back
-      const self = f && f.byScore.ayah_number === d.ayah_number && f.byScore.word_index === d.word_index;
-      // read again from the word itself is either the word read once, the silence its own (a held letter), or the word read
-      // whole and then again (Badr al-Turki, al-An'am 6, 99, 130, Ahmad: «إعادة واضحة»): heardTwice tells which
-      if (f && (!self || await heardTwice(doc, file, audio, d))) doc = Munajjam.addRepeat(doc, d, f.seq, f.times, d.quiet[0], sil, { next: f.next, by: "auto", replace: f.replace });
-      // at an ayah's first word: the stop at the ayah's end (an-Nisa 74); elsewhere the silence is the word's own
-      else if (f) doc = Munajjam.ayahStop(doc, d, sil) || Munajjam.noGoingBack(doc, d);
-    } catch (e) { console.warn("[tazmin] autoRepeats", d, e); }
-  }
-  doc.doubts = Munajjam.doubtsOf(doc, sil);
-  return doc;
-}
-/* heardTwice: at a place to listen to where the timing head reads the word X itself after the silence, whether X was read
-   whole and then again, or once with the silence inside it. The model hears the stretch before the silence (from the word
-   before X) and the stretch after it (to the word after X) apart; before, it is aligned as the word before with each count of
-   X's first units (none to all); after, as X from each of its units, then the word after. The reading the timing head fits
-   best on each side gives where X stopped before the silence and where it began again after; X was read twice when more than
-   half of its units are heard on both sides. A held letter or a qalqala is heard on both sides as one unit at most.
-   Measured (11 Dec): Badr al-Turki's al-An'am 6, 99, 130, read again by Ahmad's ears: 10 of 10 units, 9 of 12, 14 of 14;
-   al-Husary's teaching mushaf, 211 places where Ahmad's own corrected files have no going back: see docs/HANDOFF.md. */
-async function heardTwice(doc, file, audio, d) {
-  audio = audio || await TazminAudio.openAudio(file);
-  const flat = []; doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
-  const k = flat.findIndex((w) => w.ayah_number === d.ayah_number && w.word_index === d.word_index && Math.abs(w.start - d.start) < 0.05);
-  const P = flat[k - 1], X = flat[k], N = flat[k + 1]; if (k < 1 || !N) return false;
-  // after the opening letters the stretch before is their long madd, which the timing head does not fit (al-Qasas 2, al-Husary)
-  if (Munajjam.fixedWord(doc.surah_number, P.ayah_number, P.word_index)) return false;
-  const key = doc.surah_number + ":" + !!doc.basmala; if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
-  const pl = await planCache.get(key);
-  const units = (w) => pl.P.filter((p, i) => { const x = pl.words[pl.pw[i]]; return x.ayah === w.ayah_number && x.index === w.word_index; });
-  const uP = units(P), uX = units(X), uN = units(N); if (!uP.length || !uX.length || !uN.length) return false;
-  const hb = await hearHead(audio, P.start, d.quiet[0]), ha = await hearHead(audio, d.quiet[1], N.end);
-  const upTo = unitsBefore(hb, uP, uX);                                                       // X's units before the silence
-  const from = bestOf(uX.map((_, j) => fitParts(ha, [uX.slice(j), uN])));                    // the unit X begins again at
-  return (upTo - from) * 2 > uX.length;
-}
-// the timing head over t0-t1 seconds of the audio alone
-async function hearHead(audio, t0, t1) {
-  const a = Math.max(0, Math.round(t0 * RATE)), seg = await audio.read(a, Math.max(1, Math.round(t1 * RATE) - a));
-  const h = (await withModel(() => { const s = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-    for (let i = 0; i < seg.length; i += RATE * 10) s.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-    return s.finish(); })).get("timing_log_probs");
-  return { frames: h.frames, classes: h.classes, values: h.values };
-}
-// the score of the timing head read as the words parts (each a list of units), one after another, the engine's step 10
-function fitParts(head, parts) {
-  const u = [].concat(...parts), pw = [].concat(...parts.map((p, i) => p.map(() => i))), { st } = Tazmin.states(u, pw);
-  return Tazmin.take(head, u, st, { start: 0, last: true, width: WIDTH, back: 0 }).score;
-}
-const bestOf = (v) => v.reduce((b, x, i) => (x > v[b] ? i : b), 0);
-// how many of X's first units the stretch holds after the word P: the count (none to all) the timing head fits best
-const unitsBefore = (head, uP, uX) => bestOf(uX.map((_, j) => j).concat([uX.length]).map((j) => fitParts(head, j ? [uP, uX.slice(0, j)] : [uP])));
-async function unitsOfWord(doc, w) {
-  const key = doc.surah_number + ":" + !!doc.basmala; if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
-  const pl = await planCache.get(key);
-  return pl.P.filter((p, i) => { const x = pl.words[pl.pw[i]]; return x.ayah === w.ayah_number && x.index === w.word_index; });
-}
-/* stopWords: at each stop followed by a going back that reads its last word X again (Munajjam.stopPlaces), whether X was said
-   before the stop. The timing head hears the stretch from the word before X to the sentence's end, aligned as that word with
-   each count of X's first units (none to all), as heardTwice hears the stretch before a silence. X was not said there when
-   one of its units at most is heard (a merged or held letter, as in heardTwice), and not more than half: it is taken away
-   (Munajjam.dropWord, by "model"); the sound was the word before's. Measured (11 Dec, al-Husary's Mu'allim): 38 stops on a
-   merged meem («عَنْهُم مَّا») followed by a going back, 36 with one unit at most (az-Zumar 50: Ahmad's ears), 2 with all
-   (an-Nisa 8, at-Tawba 109: true stops); 45 stops with no going back: more than half in every one. Then all 1861 stops of
-   the Mu'allim followed by a going back that reads the word again, after the 36 were taken away: 1800 more than half, 31 one
-   unit at most (most after a word with a printed stop mark: al-Baqara 125 «مُصَلًّى ۖ وَعَهِدْنَا», 0.64 s, read again just
-   after), and 10 between (two units of four; Al Imran 15 «مُّطَهَّرَةٌ» 5 of 10 and 2.3 s, a true stop): those 10 stay as they
-   are (docs/HANDOFF.md). */
-async function stopWords(doc, getFile, sil, audio, onStep) {
-  if (!Munajjam.stopPlaces(doc).length) return doc;
-  await ready(); if (!audio) audio = await TazminAudio.openAudio(await getFile());
-  // the places as the words are now, each heard once: where X is taken away, the word before it is the stop's last word now,
-  // and is heard in its turn (al-Baqara 165: «وَأَنَّ اللَّهَ» both before the stop on «جَمِيعًا»)
-  const seen = new Set(), key = (w) => w.ayah_number + ":" + w.word_index + ":" + w.start; let dropped = 0, i = 0;
-  for (;;) {
-    const pl = Munajjam.stopPlaces(doc).find((x) => !seen.has(key(x.X))); if (!pl || i > 5000) break;
-    const { P, X, end } = pl; seen.add(key(X)); i += 1;
-    if (onStep) onStep("كلمات الوقف: " + AR(i) + "…");
-    try {
-      const uP = await unitsOfWord(doc, P), uX = await unitsOfWord(doc, X); if (!uP.length || !uX.length) continue;
-      const up = unitsBefore(await hearHead(audio, P.start, end), uP, uX);
-      if (up > 1 || up * 2 > uX.length) continue;   // said there: more than the one merged or held letter, or more than half
-      const r = Munajjam.dropWord(doc, { ayah_number: X.ayah_number, word_index: X.word_index, start: X.start }, "model");
-      if (r.doc) { doc = r.doc; dropped += 1; }
-    } catch (e) { console.warn("[tazmin] stopWords", X, e); }
-  }
-  if (!dropped) return doc;
-  // a going back that began with the word taken away's next reading is no going back now (al-Baqara 125: «وَعَهِدْنَا» read
-  // once, after the stop on «مُصَلًّى»): regroup keeps a sentence's going back from its first word
-  const ws = []; doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) ws.push(w); }));
-  (doc.breath_groups || []).forEach((g) => { if (!g.is_repetition) return;
-    const f = ws.filter((w) => (w.start + w.end) / 2 >= g.start_time && (w.start + w.end) / 2 < g.end_time).sort((p, q) => p.start - q.start)[0];
-    if (f && !f.is_repetition) g.is_repetition = false; });
-  doc = Munajjam.regroup(doc, sil); if (sil) doc.doubts = Munajjam.doubtsOf(doc, sil);
-  return doc;
-}
-/* missedBacks: a going back at a stop that the timing over the whole surah did not see (Ahmad, 11 Dec, Badr al-Turki's
-   al-An'am 6: «وَجَعَلْنَا الْأَنْهَارَ» read again after the stop, timed inside «تَجْرِي», 2.7 s; «موضع إعادة غير مرصود
-   أصلا»). At every sentence that begins with a word read the first time, the stretch from it to the end of the word after
-   it is aligned as each reading it may be: no going back, or a going back at the stop to one of the 15 words before it (as
-   recheckBacks); the reading the timing head fits best is kept. Measured: see docs/HANDOFF.md. */
-async function missedBacks(doc, file, sil, audio, onStep) {
-  if (!sil) return doc;
-  const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word }), fx = (w) => Munajjam.fixedWord(doc.surah_number, w.ayah_number, w.word_index);
-  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
-  const starts = (doc.breath_groups || []).filter((g) => !g.is_repetition).map((g) => g.start_time);
-  let added = 0;
-  for (const [i, t] of starts.entries()) {
-    if (onStep) onStep("الإعادات عند الوقفات: الجملة " + AR(i + 1) + " من " + AR(starts.length) + "…");
-    try {
-      const flat = flatOf(doc), k = flat.findIndex((w) => Math.abs(w.start - t) < 0.03); if (k < 1) continue;
-      const N = flat[k], N2 = flat[k + 1]; if (!N2 || N.is_repetition || N2.is_repetition || fx(N)) continue;
-      if ((doc.hand_spans || []).some(([x, y]) => N2.end > x && N.start < y)) continue;   // a place changed by hand
-      const text = flat.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
-      const ti = text.findIndex((x) => x.ayah_number === N.ayah_number && x.word_index === N.word_index); if (ti < 1) continue;
-      const cands = [[]]; for (let j = ti - 1; j >= Math.max(0, ti - 15) && !fx(text[j]); j--) cands.push(text.slice(j, ti));
-      const res = await alignStretch(file, doc.surah_number, !!doc.basmala, cands.map((c) => c.concat([N, N2]).map(ref)), N.start, N2.end, audio);
-      let b = -1; res.forEach((r, c) => { if (r.times.every((x) => x && x[1] > x[0]) && (b < 0 || r.score > res[b].score)) b = c; });
-      if (b <= 0) continue;
-      const C = cands[b], words = C.concat([N, N2]).map((w, j) => Object.assign(ref(w), { start: res[b].times[j][0], end: res[b].times[j][1], is_repetition: j < C.length }));
-      const nd = Munajjam.replaceStretch(doc, N.start, N2.end, words); if (!nd) continue;
-      nd.repeats_added = (nd.repeats_added || []).concat([{ by: "auto", at: Math.round(words[0].start * 1000) / 1000, restart: ref(C[0]), was: null, words: C.length, inside: ref(N) }]);
-      doc = nd; added += 1;
-    } catch (e) { console.warn("[tazmin] missedBacks", t, e); }
-  }
-  return added ? Munajjam.regroup(doc, sil) : doc;
-}
-// a timing file as it is written: every word with its reading and the first word of a going back with back_from (Munajjam.readings)
-const fileText = (d) => JSON.stringify(Munajjam.readings(d), null, 1);
-/* takeCuts(audio, fromS): where timeFile cut the audio into takes, in seconds, by its own rule (the quietest 100 ms within
-   30 s of every 5 minutes), for a file timed before it kept them (take_cuts). */
-async function takeCuts(audio, fromS) {
-  const out = []; let begin = Math.round(((fromS || 0) * RATE) / HOP) * HOP;
-  while (audio.length - begin > (TAKE_FRAMES + SEARCH) * HOP) {
-    const win = await audio.read(begin + (TAKE_FRAMES - SEARCH) * HOP, 2 * SEARCH * HOP); let best = TAKE_FRAMES, bv = Infinity;
-    const E = []; for (let f = 0; f < 2 * SEARCH; f++) { let x = 0; for (let i = f * HOP; i < (f + 1) * HOP; i++) x += win[i] * win[i]; E.push(x); }
-    for (let j = 0; j + 5 <= E.length; j++) { const v = E[j] + E[j + 1] + E[j + 2] + E[j + 3] + E[j + 4]; if (v < bv) { bv = v; best = TAKE_FRAMES - SEARCH + j + 2; } }
-    begin += best * HOP; out.push(Math.round((begin / RATE) * 1000) / 1000);
-  }
-  return out;
-}
-/* mendCuts: the words around each cut between takes, aligned again with the cut out of the way. Until 11 Dec a take began
-   with nothing behind the blank it went on from (align.js), so a reader who went back just after a cut could not be followed:
-   the timing ran on through the words, squeezed (al-Husary's teaching mushaf, al-Baqara 168: the cut at 6909.5 s, the going
-   back to كُلُوا after it; 36 words in 15 s, then a going back that was not there, Ahmad, 11 Dec: «لخبطة كبيرة»). From the
-   start of the sentence the cut is in (a sentence read the first time), to the end of the sentence after it, the words read
-   the first time there are aligned again on that stretch alone, going back allowed at its stops as in the timing. Where the
-   new reading ends in the same words as the old (the whole last sentence alike), the old was right from there on, and the
-   stretch takes the new reading; where it does not, the stretch takes one more sentence (up to the next cut). A stretch the
-   reviewer changed by hand is left. Measured: see docs/HANDOFF.md. */
-async function mendCuts(doc, getFile, sil, audio, onStep) {
-  if (!sil || doc.take_window === "behind") return doc;
-  await ready();
-  const file = await getFile(), cuts = doc.take_cuts || await takeCuts(audio, 0);
-  const dq = Math.min(doc.min_pause || 0.3, 0.3), key = doc.surah_number + ":" + !!doc.basmala;
-  if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
-  const pl = await planCache.get(key);
-  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
-  const sig = (ws) => ws.map((w) => w.ayah_number + ":" + w.word_index + (w.is_repetition ? "R" : ""));
-  const mended = [];
-  for (const [ci, c] of cuts.entries()) {
-    if (onStep) onStep("حدود المقاطع: " + AR(ci + 1) + " من " + AR(cuts.length) + "…");
-    try {
-      const gs = (doc.breath_groups || []).slice().sort((x, y) => x.start_time - y.start_time);
-      let g0 = -1; gs.forEach((g, i) => { if (g.start_time <= c) g0 = i; }); while (g0 > 0 && gs[g0].is_repetition) g0 -= 1;
-      if (g0 < 0) continue;
-      const s0 = gs[g0].start_time, next = cuts[ci + 1] != null ? cuts[ci + 1] : Infinity;
-      for (let g1 = gs.findIndex((g) => g.end_time > c); g1 >= 0 && g1 < gs.length && gs[g1].end_time < next; g1++) {
-        const s1 = gs[g1].end_time;
-        if ((doc.hand_spans || []).some(([x, y]) => s1 > x && s0 < y)) break;   // a place changed by hand
-        const flat = flatOf(doc), old = flat.filter((w) => w.start >= s0 - 0.02 && w.start < s1);
-        const firsts = old.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
-        if (!firsts.length || firsts.some((w) => w.ayah_number <= 0)) break;
-        // the words from the first one of the stretch on, 40 past the furthest the old timing has in it: the new reading goes
-        // as far as the sound does, and where it is at the stretch's end is compared with where the old one is
-        const w0 = pl.words.findIndex((x) => x.ayah === firsts[0].ayah_number && x.index === firsts[0].word_index);
-        const wl = pl.words.findIndex((x) => x.ayah === firsts[firsts.length - 1].ayah_number && x.index === firsts[firsts.length - 1].word_index);
-        if (w0 < 0 || wl < w0) break;
-        const idx = []; pl.pw.forEach((wi, i) => { if (wi >= w0 && wi <= wl + 40) idx.push(i); });
-        const P = idx.map((i) => pl.P[i]), pw = idx.map((i) => pl.pw[i]), { st } = Tazmin.states(P, pw);
-        const fixed = new Uint8Array(st.length); for (let x = 0; x + 1 < st.length; x++) if (st[x] < 0 && st[x + 1] >= 0) { const w = pl.words[pw[st[x + 1]]]; if (Munajjam.fixedWord(doc.surah_number, w.ayah, w.index)) fixed[x] = 1; }
-        const a = Math.round(s0 * RATE), seg = await audio.read(a, Math.max(1, Math.round(s1 * RATE) - a));
-        const h = (await withModel(() => { const ses = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-          for (let i = 0; i < seg.length; i += RATE * 10) ses.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-          return ses.finish(); })).get("timing_log_probs");
-        const backAt = new Uint8Array(h.frames);
-        sil.quiet(s0, s1, dq).forEach(([x, y]) => { for (let f = Math.max(0, Math.floor((x - s0) * 50)); f < Math.min(h.frames, Math.ceil((y + 0.1 - s0) * 50)); f++) backAt[f] = 1; });
-        const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: 0, last: false, width: WIDTH, back: opts().back || 15, fixed, backAt });
-        const at = (f) => Math.min(s1, s0 + (f * FRAME_MS) / 1000), seen = new Set();
-        const words = Tazmin.spoken(r.visits, st, pw).words.map((w) => { const x = pl.words[w.word], k = x.ayah + ":" + x.index, rep = seen.has(k); seen.add(k);
-          return { ayah_number: x.ayah, word_index: x.index, word: (old.find((f) => f.ayah_number === x.ayah && f.word_index === x.index) || {}).word || x.text, start: at(w.start), end: at(w.end), is_repetition: rep }; });
-        // in step: the new reading ends on the word the old one ends the stretch on, and reads the same words the first time
-        const oL = old[old.length - 1], nL = words[words.length - 1];
-        if (!nL || nL.ayah_number !== oL.ayah_number || nL.word_index !== oL.word_index) continue;   // not yet: one more sentence
-        if (sig(old).join() !== sig(words).join()) {
-          const nd = Munajjam.replaceStretch(doc, s0, s1, words);
-          if (!nd) continue;
-          doc = nd; mended.push({ cut: c, from: s0, to: s1, ayahs: [firsts[0].ayah_number, nL.ayah_number], before: old.length, after: words.length });
-        }
-        break;
-      }
-    } catch (e) { console.warn("[tazmin] mendCuts", c, e); }
-  }
-  doc.take_cuts = cuts;
-  if (!mended.length) return doc;
-  doc = Munajjam.regroup(doc, sil);
-  doc.cuts_mended = (doc.cuts_mended || []).concat(mended);
-  return doc;
-}
-/* istiadhaIn(doc, file): whether a file timed before the isti'adha had its place (words 2) begins with it. Timed so, the
-   isti'adha took the basmala's place (Badr al-Turki: the basmala 0.1-4.5 s, the first ayah squeezed after it), and a
-   recording without it was timed as now (al-Husary's teaching mushaf: the basmala at 1 s, every surah). The stretch the file
-   gives the basmala (or, with none, its first sentence) is aligned as those words, as the isti'adha, and as the isti'adha and
-   those words (Badr's Sad: the basmala given 1.2-10.9 s, both in it); the reading the timing head fits best tells (measured:
-   see docs/HANDOFF.md). With the isti'adha the surah is timed again; without, it is kept. */
-async function istiadhaIn(doc, file) {
-  await ready();
-  const ref = (w, a) => ({ ayah_number: a == null ? w.ayah_number : a, word_index: w.word_index, word: w.word });
-  let t0, t1, seq;
-  if (doc.basmala && (doc.basmala.words || []).length) { t0 = doc.basmala.start; t1 = doc.basmala.end; seq = doc.basmala.words.map((w) => ref(w, 0)); }
-  else {
-    const g = (doc.breath_groups || [])[0]; if (!g) return true;
-    const ws = []; doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null && !w.is_repetition && w.start >= g.start_time - 0.02 && w.end <= g.end_time + 0.02) ws.push(w); }));
-    t0 = g.start_time; t1 = g.end_time; seq = ws.sort((p, q) => p.start - q.start).map((w) => ref(w));
-  }
-  if (!seq.length || !(t1 > t0)) return true;
-  const ist = [1, 2, 3, 4, 5].map((i) => ({ ayah_number: -1, word_index: i, word: "" }));
-  const [a, b, c] = await alignStretch(file, doc.surah_number, !!doc.basmala, [seq, ist, ist.concat(seq)], t0, t1);
-  if (!isFinite(a.score)) return true;   // not heard: timed again, as before
-  return Math.max(b.score, c.score) > a.score;
-}
-async function openEditor(doc, file, save) {
-  if (editor && editor.isDirty() && !confirm("في المراجعة المفتوحة تعديلات لم تُحفظ. أتركها؟")) return;
-  const warn = []; const m = await mp3Warn(file); if (m) warn.push(m);
-  if (doc.audio_file && doc.audio_file !== file.name) warn.push("ملف التزمين كُتب للملف «" + doc.audio_file + "» وفتحتَ «" + file.name + "».");
-  if (doc.total_repetitions) warn.push("في هذه السورة " + AR(doc.total_repetitions) + " موضع رجوع: الجمل والكلمات المعادة عليها ↺.");
-  if (doc.not_timed && doc.not_timed.length) warn.push(AR(doc.not_timed.length) + " كلمة لم تصل إليها المطابقة، أولها في الآية " + AR(doc.not_timed[0].ayah_number) + ".");
-  const surah = doc.surah_number, bas = !!doc.basmala;
-  editor = TazminEditor.open($("#editor"), { doc, file, save, title: doc.surah_name || "", warn, align: (seq, t0, t1) => alignRepeat(file, surah, bas, seq, t0, t1), repeat: (d, X, t0, qs, restart) => findRepeat(d, file, X, t0, qs, restart) });
-  $("#editor").scrollIntoView({ behavior: "smooth" });
-}
-
-/* A length header (Xing for a variable bitrate, Info for a constant one) for each MP3 of the folder that has none, written
-   as a copy into a subfolder: the frames are not touched, so the samples and the timings stay the same (mp3header.js). The
-   copy is another file, with its own SHA-256: time the copies if they are the files that will be published. */
-async function addHeaders() {
-  if (busy) return; busy = true; $("#hdr").disabled = true;
-  const tally = { Xing: 0, Info: 0, had: 0, bad: 0 }; let out = null;
-  try {
-    for (const q of queue.filter((x) => /\.mp3$/i.test(x.name))) {
-      say("الترويسة: " + q.name);
-      const r = Mp3Header.fix(new Uint8Array(await (await q.h.getFile()).arrayBuffer()));
-      if (r.had) { tally.had += 1; q.note = "فيه ترويسة (" + r.had + ")"; continue; }
-      if (!r.out) { tally.bad += 1; q.note = "لم تُضف الترويسة: " + r.bad; continue; }
-      out = out || await dirHandle.getDirectoryHandle("mp3_بترويسة", { create: true });
-      const w = await (await out.getFileHandle(q.name, { create: true })).createWritable(); await w.write(r.out); await w.close();
-      tally[r.vbr ? "Xing" : "Info"] += 1; q.note = "✓ نسخة بترويسة " + (r.vbr ? "Xing (متغيّر المعدّل: القفز تقريبي)" : "Info (ثابت المعدّل)");
-      paintQueue();
-    }
-    say("الترويسة: أُضيفت لـ" + AR(tally.Xing + tally.Info) + " ملف" + (tally.Xing ? " (" + AR(tally.Xing) + " متغيّر المعدّل)" : "") + "، و" + AR(tally.had) + " فيها ترويسة من قبل" + (tally.bad ? "، و" + AR(tally.bad) + " تعذّرت" : "") + (tally.Xing + tally.Info ? ". النسخ في المجلد الفرعي «mp3_بترويسة»." : "."));
-  } catch (e) { console.error(e); say(qlSay(e)); }
-  finally { busy = false; $("#hdr").disabled = false; paintQueue(); }
-}
-
-// one file: picked from the main screen, its surah from its name (as in a folder), else from its sound
-let oneHandle = null;
-async function onePick() {
-  try { [oneHandle] = await window.showOpenFilePicker({ id: "tazmin-one", types: [{ description: "صوت التلاوة", accept: { "audio/*": [".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".aac", ".wma"] } }] }); } catch (e) { return; }
-  onePicked(oneHandle);
-}
-async function onePicked(h) {
-  const file = await h.getFile();
-  $("#onerow").hidden = false; $("#onename").textContent = "🎵 " + file.name; $("#one").focus();
-  const n = surahOf(file.name);
-  if (n) { $("#surah").value = n; $("#onehow").textContent = "عرفتُ السورة من اسم الملف."; return; }
-  $("#surah").value = ""; $("#one").disabled = true; $("#onehow").textContent = "أتعرّف على السورة من صوت أول التلاوة… (أول مرة ينزّل النموذج)";
-  try {
-    const r = await surahBySound(file);
-    if (oneHandle !== h) return;
-    $("#surah").value = r.surah;
-    $("#onehow").textContent = "عرفتُها من صوت أول التلاوة (وأقرب سورة بعدها: " + META.surahs[r.next].name + "). إن كانت غيرها فاخترها.";
-  } catch (e) { console.error(e); $("#onehow").textContent = "لم أتعرّف عليها: اخترها. (" + qlSay(e) + ")"; }
-  finally { if (!busy) $("#one").disabled = false; }
-}
-/* one(): the timing is written beside the file, in the folder's «alignments_tajweedformer» as a folder's surahs are (writeTimed:
-   the file before kept, the places changed by hand kept), not downloaded (Ahmad). The browser does not say which folder a
-   file is in, so the folder is asked for once, opened on the file's own folder, and checked to hold that very file. */
-async function one() {
-  const h = oneHandle, surah = +$("#surah").value; if (!h) { say("اختر الملف أولًا."); return; }
-  if (!surah) { say("اختر سورة الملف أولًا."); $("#surah").focus(); return; }
-  if (busy) return;
-  let base = null;
-  try { base = await window.showDirectoryPicker({ id: "tazmin-one-dir", mode: "readwrite", startIn: h }); }
-  catch (e) { say("لم يبدأ التزمين: اختر المجلد الذي فيه الملف (يفتح عليه)، لتُكتب التزمينات فيه كما في تزمين المجلد."); return; }
-  let inIt = false; try { inIt = await (await base.getFileHandle(h.name)).isSameEntry(h); } catch (e) { /* not in it */ }
-  if (!inIt) { say("لم يبدأ التزمين: الملف «" + h.name + "» ليس في المجلد «" + base.name + "». اختر المجلد الذي فيه الملف."); return; }
-  busy = true; cancelled = false; $("#one").disabled = true; const t0 = performance.now();
-  try {
-    const file = await h.getFile();
-    const len = await lengthOf(file), r = rate(), eta = () => { $("#eta").textContent = "⏱ مدة الملف " + hm(len) + "، ويستغرق نحو " + hm(len * r) + ($("#rv").checked ? " مع المراجعة" : "") + " · مضى " + hm((performance.now() - t0) / 1000) + "."; };
-    eta(); const ticker = setInterval(eta, 5000);
-    const doc = await timeFile(file, surah, opts(), (t, p) => { say(t); prog("#prog", p); }, () => h.getFile()).finally(() => clearInterval(ticker));
-    ran.audio += len; ran.secs += (performance.now() - t0) / 1000;
-    const out = await outDir(true, base), w = await writeTimed(out, surah, doc); window.__lastDoc = w.doc;
-    say("تمّ في " + AR(Math.round((performance.now() - t0) / 1000)) + " ثانية، وكُتب " + outFile(surah) + " في «" + base.name + "/" + out.name + "» كما في تزمين المجلد. راجعه أدناه، و«احفظ» يحفظه في مكانه.");
-    openEditor(w.doc, file, async (d) => { const x = await w.fh.createWritable(); await x.write(fileText(d)); await x.close(); });
-    // the same folder open in Rased: its list says the surah is timed
-    if (dirHandle && (await dirHandle.isSameEntry(base))) { const q = queue.find((x) => x.name === h.name); if (q) { q.state = "done"; q.redo = false; q.note = "✓ زُمّنت وحدها"; paintQueue(); } }
-  } catch (e) { console.error(e); say(qlSay(e)); }
-  finally { busy = false; prog("#prog", null); $("#one").disabled = false; }
-}
-async function openForReview() {
-  try {
-    const [jh] = await window.showOpenFilePicker({ types: [{ description: "ملف تزمين", accept: { "application/json": [".json"] } }] });
-    const doc = JSON.parse(await (await jh.getFile()).text());
-    if (doc.time_unit && doc.time_unit !== "second") { say("وحدة الزمن في الملف ليست الثانية."); return; }
-    const [ah] = await window.showOpenFilePicker({ types: [{ description: "صوت التلاوة", accept: { "audio/*": [".wav", ".mp3", ".m4a", ".flac", ".ogg"] } }] });
-    openEditor(doc, await ah.getFile(), async (d) => { const w = await jh.createWritable(); await w.write(fileText(d)); await w.close(); });
-  } catch (e) { if (e.name !== "AbortError") say("تعذّر فتح الملف: " + e.message); }
-}
-$("#hdr").onclick = addHeaders;
-$("#qopen").onclick = () => { $("#qfilter").value = ""; paintQueue(); $("#qdlg").showModal(); };
-$("#qclose").onclick = () => $("#qdlg").close(); $("#setopen").onclick = () => $("#setdlg").showModal(); $("#setclose").onclick = () => $("#setdlg").close();
-$("#qfind").oninput = $("#qfilter").onchange = () => paintQueue();
-$("#revgo").onclick = () => { const q = queue.find((x) => x.name === $("#revpick").value); if (q) review(q); };
-// the settings stay on this computer (not the reciter's name and code, nor where the reading starts: those are of one mushaf)
-const KEEP = ["outname", "pause", "back", "rec", "lead", "basmala", "skip", "rv"];
-try { const v = JSON.parse(localStorage.getItem("tazmin.settings") || "{}"); KEEP.forEach((id) => { if (!(id in v)) return; const e = $("#" + id); if (e.type === "checkbox") e.checked = !!v[id]; else e.value = v[id]; }); } catch (e) { /* none kept */ }
-KEEP.forEach((id) => $("#" + id).addEventListener("change", () => { const v = {}; KEEP.forEach((x) => { const e = $("#" + x); v[x] = e.type === "checkbox" ? e.checked : e.value; }); try { localStorage.setItem("tazmin.settings", JSON.stringify(v)); } catch (e) { /* private window */ } }));
-$("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one;
-$("#onepick").onclick = onePick; $("#openrev").onclick = openForReview;
-$("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };
-$("#rv").onchange = $("#skip").onchange = () => paintEta();
-$("#cancel").onclick = () => { if (confirm("يُلغى الطابور بعد المقطع الحالي. أتابع؟")) { cancelled = true; paused = false; } };
-boot().catch((e) => say("لم يبدأ راصد: " + e.message));
-</script>
+  <p class="src">راصد — أداة تزمين التلاوات، مفتوحة المصدر · المستودع وآخر نسخة: <a href="https://github.com/ashamsITQAN/rased" target="_blank" rel="noopener" dir="ltr">github.com/ashamsITQAN/rased</a> · الرخصة: PolyForm Noncommercial 1.0.0</p>
 </body>
 </html>

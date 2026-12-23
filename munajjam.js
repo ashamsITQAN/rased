@@ -1,7 +1,7 @@
 /* The timing file in the shape Munajjam writes (format_version 2, Marqoom Terminology v0.1 + Audio Data v0.1, as in its
    files of December 2026), and the three tiers the review screen edits: the ayat, the breath groups (sentences) and the
    words, each kept apart. Times in the file are seconds from the start of the audio file, to the millisecond.
-   Words are the spoken segments in time order: a word read again after a stop is listed again, with is_repetition, and a
+   Words are the spoken segments in time order: a word read again is listed again, with is_repetition, and a
    sentence that begins by going back says so (is_repetition), where it begins (starts_at) and which words it repeats.
    Two times for each ayah, sentence and the basmala: start and end are the sound itself (for following the reading and
    highlighting words); cut_start and cut_end are where to cut the audio so a clip sounds natural (Ahmad, 9 Dec 2026). A dry
@@ -10,7 +10,7 @@
 (function (root) {
   "use strict";
   const s3 = (ms) => (ms == null ? null : Math.round(ms) / 1000);
-  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again after a stop is listed again with is_repetition true, and every entry has reading, which time this word is read (1 the first). The first word of a going back has back_from, the word read just before it (where the reader went back from). word_index is the word's position in its ayah in the printed mushaf. Basmalah is outside the ayahs, in \"basmala\". Timings: the expected units of Quran Lab TajweedFormer's reference aligned on the model's timing head (Rased, https://github.com/ashamsITQAN/rased). The model and its reference are Hafs an Asim: riwayah says the reading the words were aligned as, not one detected in the audio.";
+  const WORD_SEGMENTATION = "Spoken words in chronological order, one entry per Quran word each time it is read: a word read again is listed again with is_repetition true, and every entry has reading, which time this word is read (1 the first). The first word of a going back has back_from, the word read just before it (where the reader went back from). word_index is the word's position in its ayah in the printed mushaf. A separate basmalah is stored in basmala. In Al-Fatihah it is ayah 1. Timings: the selected model's reference units aligned on the model's timing head (Rased, https://github.com/ashamsITQAN/rased). The model and its reference are Hafs an Asim: riwayah says the reading the words were aligned as, not one detected in the audio.";
 
   /* cutSeq(items, dur, mode, lead): sets cut_start and cut_end (seconds) on items { start, end } in time order. Before the
      first item the silence runs from the file's start, after the last to the file's end (all of it with reverb). Two items
@@ -136,7 +136,7 @@
       let q = gap >= 0 && mode !== "reverb" && sil ? sil.edges(prevEnd, it.start, i ? items[i - 1].start : 0, it.end) : null;
       if (q && (q[0] > it.start + 0.005 || q[1] < prevEnd - 0.005)) q = null;   // a silence at the meeting of the two, not one inside either
       const h = own(prevEnd, it.start);
-      const b = h != null ? h : q ? (q[0] + q[1]) / 2 : gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
+      const b = h != null ? h : q ? Math.max(prevEnd, Math.min(it.start, (q[0] + q[1]) / 2)) : gap <= 0 ? it.start : mode === "reverb" ? Math.max(prevEnd, it.start - lead) : prevEnd + gap / 2;   // the middle of the silence, wherever the marks are
       it.cut_start = r(Math.max(0, b));
       if (i) items[i - 1].cut_end = r(gap <= 0 && !q ? Math.max(items[i - 1].end, it.start) : b);
     });
@@ -147,7 +147,7 @@
   }
   /* cuts(doc): the cut times of the basmala, the ayat (in time order) and the sentences, from their sound times. */
   function cuts(doc, sil) {
-    const mode = doc.recording === "reverb" ? "reverb" : "dry", lead = doc.cut_lead == null ? 0.2 : doc.cut_lead, dur = doc.audio_duration;
+    const mode = doc.recording === "reverb" ? "reverb" : "dry", lead = doc.cut_lead == null ? 0.2 : doc.cut_lead, dur = doc.tail_start ?? doc.audio_duration;
     const ok = (x) => x && x.start != null && x.end != null, bas = (ok(doc.istiadha) ? [doc.istiadha] : []).concat(ok(doc.basmala) ? [doc.basmala] : []);
     const hand = doc.hand_cuts || [], used = new Set();
     cutSeq(bas.concat(doc.ayahs.filter(ok)).sort((a, b) => a.start - b.start), dur, mode, lead, sil, hand, used);
@@ -182,6 +182,8 @@
     const ref = (w) => ({ ayah_number: w.ayah, word_index: w.index, word: w.text });
     const doc = cuts({
       riwayah: "hafs_an_asim", ayah_numbering_system: "kufi", time_unit: "second", time_origin: "start_of_audio_file",
+      ...(o.tailStart != null ? { tail_start: o.tailStart } : {}),
+      ...(o.pattern ? { pattern: o.pattern } : {}),
       made_by: "tazmin", method: "tool", word_segmentation: WORD_SEGMENTATION, format_version: 2,
       surah_number: o.surah, audio_sha256: o.sha256 || null, audio_file: o.audioFile, reciter_code: o.reciterCode || null,
       audio_duration: s3(o.durationMs), recording: o.recording === "reverb" ? "reverb" : "dry", cut_lead: s3(o.leadMs == null ? 200 : o.leadMs),
@@ -210,11 +212,114 @@
     if (doc.istiadha && doc.istiadha.start != null) ayahs.unshift({ start: doc.istiadha.start, end: doc.istiadha.end, label: "استعاذة", ayah: -1 });
     const groups = (doc.breath_groups || []).filter((g) => g.start_time != null).map((g) => ({ start: g.start_time, end: g.end_time, label: g.text, ayahs: g.ayah_numbers, rep: !!g.is_repetition, at: g.starts_at || null }));
     const words = [];
-    if (doc.istiadha && doc.istiadha.words) doc.istiadha.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: -1, index: w.word_index, rep: false }));
+    if (doc.istiadha && doc.istiadha.words) doc.istiadha.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: -1, index: w.word_index, rep: !!w.is_repetition }));
     if (doc.basmala && doc.basmala.words) doc.basmala.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: 0, index: w.word_index, rep: !!w.is_repetition }));
     doc.ayahs.forEach((a) => a.words.filter(ok).forEach((w) => words.push({ start: w.start, end: w.end, label: w.word, ayah: a.ayah_number, index: w.word_index, rep: !!w.is_repetition })));
     const byStart = (x, y) => x.start - y.start;
     return { ayahs: ayahs.sort(byStart), groups: groups.sort(byStart), words: words.sort(byStart), cuts: (doc.hand_cuts || []).slice() };
+  }
+
+  /* detectRecording(levels): estimate whether the audio is dry/raw or has room reverb by measuring post-speech decay slopes (dB/s). */
+  function detectRecording(levels) {
+    const sil = silences(levels);
+    if (!sil || !levels || levels.length < 30) return { mode: "dry", decayDbPerSec: null, samples: 0 };
+    const high = sil.speech - 8, low = sil.line, slopes = [];
+    for (let i = 1; i < levels.length - 12; i++) {
+      if (levels[i - 1] < high || levels[i] >= levels[i - 1]) continue;
+      let j = i;
+      const limit = Math.min(levels.length - 1, i + 200);
+      while (j < limit && levels[j] >= low) j++;
+      if (j === i || levels[j] >= low) continue;
+      let quiet = true;
+      const endQ = Math.min(levels.length, j + 10);
+      if (endQ - j < 10) continue;
+      for (let q = j; q < endQ; q++) if (levels[q] >= low) { quiet = false; break; }
+      if (!quiet) continue;
+      const dt = (j - i) * 0.01;
+      if (dt > 0) slopes.push((levels[i - 1] - levels[j]) / dt);
+      i = j + 10;
+    }
+    if (slopes.length < 3) return { mode: "dry", decayDbPerSec: null, samples: slopes.length };
+    slopes.sort((a, b) => a - b);
+    const mid = slopes.length >> 1;
+    const med = slopes.length % 2 ? slopes[mid] : (slopes[mid - 1] + slopes[mid]) / 2;
+    return { mode: med < 40 ? "reverb" : "dry", decayDbPerSec: Math.round(med * 10) / 10, samples: slopes.length };
+  }
+
+  // These are playback ranges only. Never replace the editable tiers or exported cuts.
+  function reviewIndex(T, surah) {
+    const byAyah = new Map(), passes = [], opening = [], repeats = [];
+    let part, prev;
+    T.words.forEach((w, i) => {
+      if (!byAyah.has(w.ayah)) byAyah.set(w.ayah, []);
+      if (!w.rep) byAyah.get(w.ayah).push(w);
+      if (!prev || prev.ayah !== w.ayah || prev.rep !== w.rep || w.index < prev.index || (w.rep && w.index === prev.index)) {
+        part = { ayah: w.ayah, start: w.start, i, rep: w.rep, words: [] };
+        if (w.ayah > 0) passes.push(part);
+        if (w.rep && w.ayah > 0) repeats.push(part);
+        if (w.ayah <= 0 || (surah === 1 && w.ayah === 1)) opening.push(part);
+      }
+      part.words.push(w);
+      part.end = w.end;
+      prev = w;
+    });
+    const repeated = new Set();
+    for (const part of repeats) {
+      const orig = byAyah.get(part.ayah);
+      const full = part.words.length === orig.length && part.words.every((w, i) => w.index === orig[i].index);
+      part.kind = full ? "verse" : part.words.length === 1 ? "word" : "part";
+      repeated.add(part.ayah);
+    }
+    const verses = T.ayahs.filter(a => a.ayah > 0).length;
+    const teaching = repeated.size > verses / 2 || (repeats.length >= 3 && repeats.length >= Math.floor(verses * 0.4));
+    const type = !repeats.length ? "continuous" : teaching ? "teaching" : "mixed";
+    const segments = [];
+    let segNum = 0, curSeg = null;
+    for (const p of passes) {
+      if (!p.rep) {
+        segNum += 1;
+        p.role = "sheikh";
+        p.segment = segNum;
+        curSeg = { index: segNum, ayah: p.ayah, start: p.start, end: p.end, sheikh: p, repeats: [] };
+        segments.push(curSeg);
+      } else {
+        const idx = segNum || 1;
+        p.role = "repeat";
+        p.segment = idx;
+        if (!curSeg) {
+          curSeg = { index: idx, ayah: p.ayah, start: p.start, end: p.end, sheikh: null, repeats: [] };
+          segments.push(curSeg);
+        }
+        curSeg.repeats.push(p);
+        if (p.end > curSeg.end) curSeg.end = p.end;
+      }
+    }
+    const istiadha = opening.filter(p => p.ayah < 0).length;
+    const basmala = opening.filter(p => p.ayah === 0 || (surah === 1 && p.ayah === 1 && p.words[0].index === 1)).length;
+    return { byAyah, passes, repeats, opening, type, istiadha, basmala, ayahs: T.ayahs, groups: T.groups, segments, segmentCount: segments.length };
+  }
+
+  /* annotateTeaching(doc): detect recitation type and tag breath groups with sheikh/repeat turn and segment index when teaching. */
+  function annotateTeaching(doc, index) {
+    if (!doc || !Array.isArray(doc.ayahs)) return doc;
+    const idx = index || reviewIndex(toTiers(doc), doc.surah_number);
+    doc.recitation_type = idx.type;
+    doc.teaching_segments = idx.type === "teaching" ? idx.segmentCount : 0;
+    if (Array.isArray(doc.breath_groups)) {
+      let seg = 0;
+      for (const g of doc.breath_groups) {
+        if (idx.type !== "teaching") {
+          delete g.turn;
+          delete g.segment_index;
+          continue;
+        }
+        const rep = !!g.is_repetition;
+        if (!rep) seg += 1;
+        g.turn = rep ? "repeat" : "sheikh";
+        g.segment_index = seg || 1;
+      }
+    }
+    return doc;
   }
 
   /* liveGroups(doc, groups, words): the sentences (tiers, seconds) without those left with no word inside the time of a word
@@ -256,7 +361,7 @@
     if (out.audio_duration == null && dur) out.audio_duration = r(dur);
     if (!out.recording) out.recording = "dry";
     if (T.cuts) { if (T.cuts.length) out.hand_cuts = T.cuts.map(r); else delete out.hand_cuts; }
-    return cuts(out, sil);
+    return annotateTeaching(cuts(out, sil));
   }
 
   /* regroup(doc, sil): the sentences and the cuts of a timing file again, from where its sound goes quiet, its word and ayah
@@ -270,6 +375,7 @@
     const ok = all.filter(([w]) => w.start != null && w.end != null).sort((x, y) => x[0].start - y[0].start);
     let gone = 0;
     ok.forEach(([w, list, ay], k) => {
+      if (out.pattern === "teaching" && ay > 0) return;
       if (!w.is_repetition || !fixedWord(out.surah_number, w.ayah_number == null ? ay : w.ayah_number, w.word_index)) return;
       let p = k - 1; while (p >= 0 && ok[p][0].gone) p -= 1;
       if (p >= 0) ok[p][0].end = Math.max(ok[p][0].end, w.end);
@@ -346,24 +452,33 @@
   /* fitStop(p, w, sil, minPause): at a stop between the words p and w, p ends where its sound ends and w begins where the
      sound comes back (a silence shorter than min_pause under a breath, al-Mulk 2:8: the edges stay, so a second pass finds
      the same stop). Returns whether they moved to the sound. */
-  function fitStop(p, w, sil, minPause) {
+  function fitStop(p, w, sil, minPause, preserve = false) {
     const r = (x) => Math.round(x * 1000) / 1000, q = sil.edges(p.end, w.start, p.start, w.end);
     if (!q || q.soft || q[1] - q[0] < minPause - 1e-9) return false;
-    p.end = r(Math.max(p.start + 0.02, q[0])); w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
+    // A soft consonant may be below the silence line, even within a matched
+    // word. Only extend into the gap in automatic mode.
+    if (preserve) {
+      p.end = r(Math.max(p.end, Math.min(w.start, q[0])));
+      w.start = r(Math.min(w.start, Math.max(p.end, q[1])));
+    } else {
+      p.end = r(Math.max(p.start + 0.02, q[0]));
+      w.start = r(Math.min(w.end - 0.02, Math.max(p.end, q[1])));
+    }
     return true;
   }
-  function regroup(doc, sil) {
+  function regroup(doc, sil, keepEdges = false) {
     const out = JSON.parse(JSON.stringify(doc)), r = (x) => Math.round(x * 1000) / 1000, minPause = out.min_pause || 0.3;
-    dropFixed(out);
+    const automatic = out.pattern === "auto";
+    if (!automatic) dropFixed(out);
     const flat = []; out.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) flat.push(w); }));
     flat.sort((x, y) => x.start - y.start);
     const back = new Set();
     (doc.breath_groups || []).filter((g) => g.is_repetition && g.words && g.words.length).forEach((g) => {
       const f = g.words[0], k = flat.findIndex((w) => w.ayah_number === f.ayah_number && w.word_index === f.word_index && Math.abs(w.start - f.start) < 0.05);
-      if (k >= 0) back.add(k);
+      if (k >= 0 && flat[k].is_repetition) back.add(k);
     });
     // and where a word read again follows one that was not (a going back added by hand: addRepeat)
-    flat.forEach((w, k) => { if (w.is_repetition && (!k || !flat[k - 1].is_repetition)) back.add(k); });
+    flat.forEach((w, k) => { if (w.is_repetition && (!k || !flat[k - 1].is_repetition || (keepEdges && w.ayah_number === flat[k - 1].ayah_number && w.word_index <= flat[k - 1].word_index))) back.add(k); });
     /* where the reader stops, a word ends where its sound ends and the next begins where the sound comes back: the model
        often carries a word into the silence (an-Nisa 15, سَبِيلًا 0.8 s past the voice), and the cut, in the middle of the
        silence, would fall inside it. Words inside a sentence keep the model's times. */
@@ -384,6 +499,7 @@
       const st = new Set();
       for (let i = 1; i < all.length; i++) {
         const p = all[i - 1], w = all[i];
+        if (automatic && w.start - p.end < minPause - 1e-9) continue;
         if (sil ? w.start >= p.end && sil.pause(p.end, w.start, minPause, p.start, w.end, inside(p, w) ? held : 0) : w.start - p.end >= minPause - 1e-9) st.add(w);
       }
       return st;
@@ -393,15 +509,18 @@
        timing head on that stretch alone) began 0.04-0.28 s after the voice came back (Ahmad, 10 Dec, az-Zumar 71: «يضع موضع
        بدء الكلام عند بدء الإعادة بعد بدء الصوت بجزء من الثانية»; Badr's Ghafir, all 13). Until then the edges were fitted
        once only, before those stages. A stop already fitted is found the same, so a second pass moves nothing. */
-    if (sil) {
+    if (sil && !keepEdges) {
       for (let i = 1; i < all.length; i++) {
         const p = all[i - 1], w = all[i];
-        if (stops.has(w)) fitStop(p, w, sil, minPause);
+        // A teaching turn is known even if the pause is shorter than the sentence threshold.
+        if ((out.pattern === "teaching" || out.pattern === "auto") && (p.ayah_number !== w.ayah_number || p.is_repetition !== w.is_repetition || w.word_index <= p.word_index))
+          fitStop(p, w, sil, Math.min(QUIET_MIN, minPause), automatic);
+        else if (stops.has(w)) fitStop(p, w, sil, minPause, automatic);
       }
       // the first word begins, and the last ends, with their sound too (the silence before and after the recitation)
-      const f = all[0], l = all[all.length - 1], dur = out.audio_duration;
-      if (f && f.start > 0) { const q = sil.edges(0, f.start, 0, f.end); if (q) f.start = r(Math.min(f.end - 0.02, q[1])); }
-      if (l && dur && dur > l.end) { const q = sil.edges(l.end, dur, l.start, dur); if (q) l.end = r(Math.max(l.start + 0.02, q[0])); }
+      const f = all[0], l = all[all.length - 1], dur = out.tail_start ?? out.audio_duration;
+      if (f && f.start > 0) { const q = sil.edges(0, f.start, 0, f.end); if (q) f.start = r(Math.min(automatic ? f.start : f.end - 0.02, q[1])); }
+      if (l && dur && dur > l.end) { const q = sil.edges(l.end, dur, l.start, dur); if (q) l.end = r(Math.max(automatic ? l.end : l.start + 0.02, q[0])); }
       const span = (x, ws) => { const v = ws.filter((w) => w.start != null && w.end != null); if (v.length) { x.start = r(Math.min(...v.map((w) => w.start))); x.end = r(Math.max(...v.map((w) => w.end))); } };
       out.ayahs.forEach((a) => span(a, a.words || []));
       if (out.basmala && out.basmala.words) span(out.basmala, out.basmala.words);
@@ -409,9 +528,10 @@
       out.word_edges = EDGES;
       stops = findStops();   // the sentences from the edges as they now are: a second pass, moving nothing, finds the same
     }
+    const separateTurns = out.pattern === "teaching" || (out.pattern === "auto" && back.size > 0);
     const groups = []; let g = null;
     flat.forEach((w, i) => {
-      if (!g || back.has(i) || stops.has(w)) groups.push((g = { back: back.has(i), ws: [] }));
+      if (!g || back.has(i) || stops.has(w) || (separateTurns && (w.ayah_number !== flat[i - 1].ayah_number || !!w.is_repetition !== !!flat[i - 1].is_repetition))) groups.push((g = { back: back.has(i), ws: [] }));
       g.ws.push(w);
     });
     const ref = (w) => ({ ayah_number: w.ayah_number, word_index: w.word_index, word: w.word });
@@ -617,6 +737,22 @@
     });
     (out.breath_groups || []).forEach((g) => (g.words || []).forEach((w) => { const m = mark.get(k(w) + "@" + w.start); if (!m) return;
       w.reading = m.reading; if (m.back_from) w.back_from = m.back_from; else delete w.back_from; }));
+    const index = reviewIndex(toTiers(out), out.surah_number);
+    annotateTeaching(out, index);
+    if (out.pattern === "auto") {
+      const { type, istiadha, basmala, repeats } = index;
+      out.detection = { type, istiadha, basmala, repeats: repeats.map(p => ({
+        ayah: p.ayah, kind: p.kind, first_word: p.words[0].index, last_word: p.words[p.words.length - 1].index,
+        start: p.start, end: p.end,
+      })) };
+      for (const section of [out.istiadha, out.basmala]) {
+        const counts = new Map();
+        for (const w of section?.words || []) {
+          w.reading = (counts.get(w.word_index) || 0) + 1;
+          counts.set(w.word_index, w.reading);
+        }
+      }
+    }
     out.word_segmentation = WORD_SEGMENTATION;
     return out;
   }
@@ -660,7 +796,7 @@
       return [A, B]; }).sort((x, y) => x[0] - y[0]);
     const inR = (t) => t != null && R.some(([A, B]) => t >= A - 1e-6 && t < B - 1e-6), over = (g) => R.some(([A, B]) => g.end_time > A + 1e-6 && g.start_time < B - 1e-6);
     const put = (to, from) => { if (!to || !from) return; to.words = (to.words || []).filter((w) => !inR(w.start)).concat((from.words || []).filter((w) => inR(w.start)).map((w) => JSON.parse(JSON.stringify(w)))).sort((p, q) => (p.start == null ? 1e12 : p.start) - (q.start == null ? 1e12 : q.start));
-      if (inR(from.start)) to.start = from.start; if (inR(from.end) || R.some(([A, B]) => Math.abs(from.end - B) < 1e-6)) to.end = from.end; };
+      if (inR(from.start)) to.start = from.start; if (inR(from.end) || R.some(([, B]) => Math.abs(from.end - B) < 1e-6)) to.end = from.end; };
     out.ayahs.forEach((a) => put(a, (old.ayahs || []).find((x) => x.ayah_number === a.ayah_number)));
     if (out.basmala && old.basmala) put(out.basmala, old.basmala);
     out.breath_groups = G2.filter((g) => !over(g)).concat(G1.filter(over).map((g) => JSON.parse(JSON.stringify(g)))).sort((p, q) => p.start_time - q.start_time);
@@ -720,6 +856,6 @@
     });
     return out;
   }
-  const api = { heldMeeting, holdOf, stopPlaces, liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { detectRecording, annotateTeaching, reviewIndex, heldMeeting, holdOf, stopPlaces, liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

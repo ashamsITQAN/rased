@@ -11,7 +11,9 @@
    meanwhile is not the same recording, and stops the work. */
 (function (root) {
   "use strict";
-  const RATE = 16000, PEAK = 80;   // a peak every 80 samples at 16 kHz: 5 ms
+  const S = typeof require === "function" ? require("./shared.js") : root.RasedShared;
+  const RATE = (S && S.RATE) || 16000, PEAK = 80;   // a peak every 80 samples at 16 kHz: 5 ms
+  const MAX_WHOLE_DECODE_BYTES = 40 * 1024 * 1024;
   const PIECE = 8 << 20, WAITS = [1, 3, 10, 30, 60];   // seconds between tries
   function source(file, reopen) {   // reads bytes [a, b) of the file, reopening it when the browser can no longer read it
     let cur = file; const size = file.size;
@@ -114,7 +116,20 @@
   async function openAudio(file, reopen) {
     const src = source(file, reopen), w = await wavInfo(file, src), m = w ? null : await mp3Info(file, src);
     if (!w && !m) {   // m4a, flac, ogg: decoded whole at 16 kHz by the browser
-      const ab = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(await src.bytes());
+      const extMatch = /\.([a-z0-9]+)$/i.exec(file.name || "");
+      const extLabel = extMatch ? extMatch[1].toUpperCase() : "الصوت";
+      let ab;
+      try {
+        ab = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(await src.bytes());
+      } catch (err) {
+        if (file.size > MAX_WHOLE_DECODE_BYTES) {
+          throw Object.assign(
+            new Error("ملفات " + extLabel + " الكبيرة (> ٤٠ م.ب) تُفكّ كاملةً في الذاكرة وقد يتعذّر فكّها في المتصفح؛ حوّلها إلى WAV أو MP3 لتُقرأ قطعةً قطعة."),
+            { code: "decode_too_large" }
+          );
+        }
+        throw err;
+      }
       const x = new Float32Array(ab.length);
       for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += d[i] / ab.numberOfChannels; }
       return {
@@ -208,8 +223,25 @@
       H[0] += a; H[1] += bb; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
     }
   }
+  const FAST_SHA_LIMIT = 100 * 1024 * 1024; // 100 MB: native WebCrypto fast path (20x-50x faster)
   async function sha256(file, onProgress, reopen) {
     const src = source(file, reopen);
+    if (
+      file.size <= FAST_SHA_LIMIT &&
+      typeof crypto !== "undefined" &&
+      crypto.subtle &&
+      typeof crypto.subtle.digest === "function"
+    ) {
+      try {
+        const buf = await src.bytes();
+        const digest = await crypto.subtle.digest("SHA-256", buf);
+        if (onProgress) onProgress(1);
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      } catch (e) {
+        if (e && e.code === "file_changed") throw e;
+        // Fall through to streaming pure-JS SHA-256
+      }
+    }
     const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]), W = new Int32Array(64);
     let rest = new Uint8Array(0);
     for (let o = 0; o < file.size; o += PIECE) {

@@ -5,3 +5,7 @@ quranlab-key.js
 __pycache__/
 .claude/launch.json
 .claude/settings.local.json
+/001.mp3
+/output/
+/tmp/
+/results/

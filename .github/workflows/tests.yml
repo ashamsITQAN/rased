@@ -7,9 +7,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - name: Engine vectors (engine.js, a copy of Mobin's)
-        run: node tests/engine.test.js
-      - name: The timing on the engine vectors, and the timing file's rules
-        run: node tests/tazmin.test.js
-      - name: The Windows launcher
-        run: node tests/launcher.test.js
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Run all JavaScript suites
+        run: node --test tests/*.test.js
+      - name: Run local server tests
+        run: python -m unittest discover -s tests -p '*_test.py'

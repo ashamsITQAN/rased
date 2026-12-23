@@ -7,8 +7,7 @@
 
    Going back (o.back > 0, an addition to step 10): reciters stop and start again a few words back. From a blank between
    words the path may also go back to the blank before any of the o.back words behind it, and read those words again. It is
-   taken only where it fits the timing head strictly better than every way forward, with nothing added to or taken from the
-   score, so a reading that never goes back gives the same path as step 10. With o.back = 0 this is step 10 exactly, which
+   taken only where it fits better than moving forward. Automatic mode also considers whole verses and optional openings. With o.back = 0 this is step 10 exactly, which
    tests/tazmin.test.js checks on every published engine vector.
 
    A surah is too long for one pass, so the audio comes in takes (each at most 20 minutes, cut where the audio is quietest),
@@ -37,40 +36,96 @@
      have more than one visit when the reading went back over it. */
   function take(head, P, st, o) {
     const T = head.frames, C = head.classes, V = head.values, NS = st.length, K = o.back || 0;
-    const em = (t, s) => V[t * C + (st[s] < 0 ? BLANK : P[st[s]])];
     if (!T) return { end: o.start, visits: [] };
-    // for each blank, the blank K words ahead: the furthest a path may come back from
-    const reach = new Int32Array(NS).fill(-1);
-    if (K) { const B = []; for (let s = 0; s < NS; s++) if (st[s] < 0) B.push(s); B.forEach((s, j) => { reach[s] = B[Math.min(B.length - 1, j + K)]; }); }
+    // Precompute emitted token id per state (avoids closure + branch inside the inner DP loop).
+    const tokenOf = new Int32Array(NS);
+    for (let s = 0; s < NS; s++) tokenOf[s] = st[s] < 0 ? BLANK : P[st[s]];
+    // Precompute blank state indices when going-back is enabled so we only visit actual blanks.
+    let B = null, blankIdx = null;
+    if (K) {
+      const bl = [];
+      blankIdx = new Int32Array(NS).fill(-1);
+      for (let s = 0; s < NS; s++) if (st[s] < 0) { blankIdx[s] = bl.length; bl.push(s); }
+      B = Int32Array.from(bl);
+    }
+    // Encoding a partial return needs a frame and a word offset. A complete
+    // verse has a unique destination and competes directly on acoustic evidence.
+    const partialCost = o.rules ? Math.log(Math.max(1, T * K)) : 0;
+    const rules = o.rules, fixed = o.fixed || null, backAt = o.backAt || null, quietAt = o.quietAt || null;
     // a later take keeps a quarter of the window behind the blank it goes on from, as every frame after keeps behind the best
-    // state, so the reading may go back from there (a cut in the stop before a going back: al-Husary's teaching mushaf,
-    // al-Baqara 168, the cut at 6909.5 s; with the window beginning at that blank the going back to كُلُوا could not be taken,
-    // and 36 words were squeezed into 15 s, Ahmad, 11 Dec). Nothing is in those states at the first frame.
+    // state, so the reading may go back from there. Nothing is in those states at the first frame.
     const behind = o.start > 0 ? Math.min(o.start, (o.width || 2000) >> 2) : 0, W = Math.min(o.width || 2000, NS - o.start + behind);
+    // A blank reached by a return cannot start another return until a unit
+    // has been consumed. Otherwise two jumps can bypass the opening rules.
+    const returning = o.rules ? new Uint8Array(W) : null;
     let lo = o.start - behind, dp = new Float64Array(W).fill(NEG), nx = new Float64Array(W);
     const los = new Int32Array(T), back = new Int16Array(T * W), z = o.start - lo;
-    dp[z] = em(0, o.start);
-    if (z + 1 < W) dp[z + 1] = em(0, o.start + 1);   // the first take may start in its first blank or its first unit (step 10)
+    dp[z] = V[tokenOf[o.start]];
+    if (z + 1 < W) dp[z + 1] = V[tokenOf[o.start + 1]];   // the first take may start in its first blank or its first unit (step 10)
     if (o.start > 0 && st[o.start] < 0 && z + 1 < W) dp[z + 1] = NEG;   // a later take goes on from the blank the take before ended in
     if (o.start === 0 && o.entries) for (const e of o.entries) {   // or from a blank further on, the words before it not read
-      if (e - lo < W) dp[e - lo] = Math.max(dp[e - lo], em(0, e));
-      if (e + 1 - lo < W && st[e + 1] >= 0) dp[e + 1 - lo] = Math.max(dp[e + 1 - lo], em(0, e + 1));
+      if (e - lo < W) { const ev = V[tokenOf[e]]; if (ev > dp[e - lo]) dp[e - lo] = ev; }
+      if (e + 1 - lo < W && st[e + 1] >= 0) { const ev = V[tokenOf[e + 1]]; if (ev > dp[e + 1 - lo]) dp[e + 1 - lo] = ev; }
     }
     los[0] = lo;
+    // Compete with an untranscribed tail only after the last reference unit.
+    // A free token costs log(C) when it changes, so a matching repeat wins.
+    let tail = NEG, tailAt = -1, tailToken = BLANK;
+    const bLen = B ? B.length - 1 : 0;
     for (let t = 1; t < T; t++) {
       // slide the window: keep a quarter of it behind the best state, never moving back
-      // (a pause gives the blanks behind, reached by going back, the same score as the blank the reading is in: of equals
-      //  the furthest on is the reading's own place)
-      let best = 0; for (let k = 1; k < W; k++) if (dp[k] >= dp[best]) best = k;
-      const shift = Math.max(0, Math.min(best - (W >> 2), NS - W - lo));
+      let best = 0, bestVal = dp[0];
+      for (let k = 1; k < W; k++) { const dv = dp[k]; if (dv >= bestVal) { bestVal = dv; best = k; } }
+      const rawShift = Math.max(0, Math.min(best - (W >> 2), NS - W - lo));
+      // Prevent sudden noisy spikes from teleporting the beam past repeated segments when rules are active.
+      const shift = rules ? Math.min(rawShift, 6) : rawShift;
+      if (shift && returning) { returning.copyWithin(0, shift); returning.fill(0, W - shift); }
       if (shift) { dp.copyWithin(0, shift); dp.fill(NEG, W - shift); lo += shift; }
       los[t] = lo;
+      const rowOff = t * C, btOff = t * W, maxState = lo + W - 1;
+      if (rules && o.last && maxState === NS - 1) {
+        let top = BLANK;
+        for (let j = 1; j < C; j++) if (V[rowOff + j] > V[rowOff + top]) top = j;
+        const free = V[rowOff + top] - (top === BLANK || top === tailToken ? 0 : Math.log(C));
+        if (dp[W - 1] >= tail) { tail = dp[W - 1]; tailAt = t; }
+        tail += free;
+        tailToken = top;
+      }
+      const allowBack = !!(K && (!backAt || backAt[t]));
       for (let k = 0; k < W; k++) {
         const s = lo + k; let v = dp[k], b = 0;   // staying comes before moving, moving before jumping, jumping before going back
-        if (k > 0 && dp[k - 1] > v) { v = dp[k - 1]; b = 1; }
-        if (k > 1 && st[s] >= 0 && st[s - 1] < 0 && dp[k - 2] > v) { v = dp[k - 2]; b = 2; }
-        if (K && st[s] < 0 && !(o.fixed && o.fixed[s]) && (!o.backAt || o.backAt[t])) { const top = Math.min(reach[s], lo + W - 1); for (let a = s + 1; a <= top; a++) if (st[a] < 0 && dp[a - lo] > v) { v = dp[a - lo]; b = s - a; } }
-        nx[k] = v === NEG ? NEG : v + em(t, s); back[t * W + k] = b;
+        if (k > 0) { const pv = dp[k - 1]; if (pv > v) { v = pv; b = 1; } }
+        if (k > 1 && st[s] >= 0 && st[s - 1] < 0) { const jv = dp[k - 2]; if (jv > v) { v = jv; b = 2; } }
+        if (rules && s === rules.first && rules.afterIst < s && rules.afterIst >= lo) {
+          const skip = dp[rules.afterIst - lo];
+          if (skip > v) { v = skip; b = s - rules.afterIst; }
+        }
+        if (allowBack && st[s] < 0 && !(fixed && fixed[s])) {
+          const bj = blankIdx[s], bEnd = bj + K < bLen ? bj + K : bLen;
+          const whole = rules && rules.whole[bj];
+          if (whole && B[whole] <= maxState && !returning[B[whole] - lo]) {
+            const wholeCost = quietAt && !quietAt[t] && !rules.teaching ? partialCost * 0.5 : 0;
+            const wv = dp[B[whole] - lo] - wholeCost;
+            if (wv > v) { v = wv; b = s - B[whole]; }
+          }
+          if (!rules || !rules.opening[bj]) for (let m = bj + 1; m <= bEnd; m++) {
+            const a = B[m];
+            if (a > maxState) break;
+            if (returning && returning[a - lo]) continue;
+            // Crossing a verse boundary also changes the end of the previous turn.
+            let baseCost = partialCost;
+            if (rules) {
+              if (rules.teaching) baseCost = (!quietAt || quietAt[t]) ? partialCost * 0.25 : partialCost * 1.5;
+              else if (quietAt) baseCost = quietAt[t] ? partialCost * 0.5 : partialCost * 1.5;
+            }
+            const cost = rules && m > rules.verseEnd[bj] ? 2 * baseCost : baseCost;
+            const dv = dp[a - lo] - cost;
+            if (dv > v) { v = dv; b = s - a; }
+          }
+        }
+        if (returning && b) returning[k] = b < 0 ? 1 : 0;
+        nx[k] = v === NEG ? NEG : v + V[rowOff + tokenOf[s]];
+        back[btOff + k] = b;
       }
       const x = dp; dp = nx; nx = x;
     }
@@ -83,15 +138,16 @@
     if (k < 0 || dp[k] === NEG) {   // else the best blank between words, the furthest on of equals (never a going back at the cut)
       k = -1; for (let j = 0; j < W; j++) if (st[los[T - 1] + j] < 0 && dp[j] > NEG && (k < 0 || dp[j] >= dp[k])) k = j;
     }
-    const end = los[T - 1] + k, visits = [];
-    let s = end, lastT = T - 1;
-    for (let t = T - 1; t >= 0; t--) {
+    const trimmed = tailAt > 0 && tail > dp[k] + Math.log(T);
+    const end = trimmed ? NS - 1 : los[T - 1] + k, visits = [];
+    let s = end, lastT = (trimmed ? tailAt : T) - 1;
+    for (let t = lastT; t >= 0; t--) {
       const b = back[t * W + (s - los[t])];
       if (t === 0 || b) { visits.push([s, t, lastT + 1]); lastT = t - 1; }
       s -= b;
     }
     visits.reverse();
-    return { end, visits, score: dp[k] };   // score: the path's summed log probability (used to compare readings of one stretch)
+    return { end, visits, score: trimmed ? tail : dp[k], tailAt: trimmed ? tailAt : null };   // score: the path's summed log probability (used to compare readings of one stretch)
   }
 
   /* spoken(visits, st, pw): the words as they were read, in time order. Each { word, start, end (frames), back } where back
@@ -109,6 +165,23 @@
     return { words: out, pauses };
   }
 
-  const api = { states, take, spoken, BLANK };
+  // Boundaries in blank-state order. Opening phrases may repeat independently.
+  function autoRules({words, pw}, unitState, surah, opts) {
+    const order = pw.filter((id, i) => !i || pw[i - 1] !== id).map(id => words[id]);
+    const blank = n => unitState[pw.findIndex(id => words[id].ayah >= n)] - 1;
+    const afterIst = blank(0), first = blank(surah === 1 && order.some(w => w.ayah === 2) ? 2 : 1);
+    const whole = new Int32Array(order.length), verseEnd = new Int32Array(order.length), opening = new Uint8Array(order.length);
+    for (let i = 0; i < order.length;) {
+      let end = i + 1;
+      while (end < order.length && order[end].ayah === order[i].ayah) end++;
+      whole[i] = end;
+      verseEnd.fill(end, i, end);
+      if (order[i].ayah <= 0) opening.fill(1, i, end);
+      i = end;
+    }
+    return { whole, verseEnd, opening, afterIst, first, entries: [...new Set([afterIst, first])], teaching: Boolean(opts && opts.teaching) };
+  }
+
+  const api = { states, take, spoken, autoRules };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Tazmin = api;
 })(typeof self !== "undefined" ? self : this);

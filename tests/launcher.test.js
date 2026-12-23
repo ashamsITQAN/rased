@@ -10,7 +10,7 @@ if (ps.subarray(0, 3).toString("hex") !== "efbbbf") fails.push("start.ps1: no by
 if (!crlf(ps)) fails.push("start.ps1: LF line ends");
 // the check for files left out of a copy finds every script of the page
 const re = new RegExp(/Matches\(\$html, '(.+?)'\)/.exec(ps.toString("utf8"))[1], "g"), html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-const found = [...html.matchAll(re)].map((m) => m[1]), all = (html.match(/<script src=/g) || []).length;
+const found = [...html.matchAll(re)].map((m) => m[1]), all = (html.match(/<script (?:defer )?src=/g) || []).length;
 if (found.length !== all || !found.includes("munajjam.js")) fails.push("start.ps1 finds " + found.length + " of the page's " + all + " scripts");
 console.log("launcher: " + found.length + " scripts checked for" + (fails.length ? " — " + fails.length + " failures" : ""));
 fails.forEach((x) => console.log("  " + x)); if (fails.length) process.exit(1);
