@@ -7,7 +7,7 @@
 <script src="quranlab-key.js"></script>
 <script src="align.js?v=9"></script>
 <script src="audio.js?v=8"></script>
-<script src="munajjam.js?v=17"></script>
+<script src="munajjam.js?v=18"></script>
 <script src="editor.js?v=16"></script>
 <script src="review.js?v=8"></script>
 <script src="mp3header.js?v=8"></script>
@@ -133,6 +133,7 @@
       <button id="one" class="main">▶ زمّن الملف</button>
       <span id="onehow" class="hint" aria-live="polite"></span>
     </div>
+    <p id="mname" class="hint" hidden><span id="mnamet"></span> <button id="mnameset" class="ghost">✎ غيّر الاسم</button> <button id="mnamefix" hidden></button></p>
     <p id="qsum" class="qsum" hidden></p>
     <p id="status" role="status">جارٍ التحميل…</p>
     <progress id="prog" hidden></progress>
@@ -375,14 +376,19 @@ const STAGES = [
   // the edges of every stop again, the sound found above the recording's own hiss and through its bursts of 10-20 ms (Ahmad,
   // 13 Dec, Yahfadh al-Shinqiti's al-Baqara: «لا يقف عند حد الصوت الحقيقي عند بدء الجملة»; EDGES 5). No model
   { key: "hiss", v: 1, name: "حدود الجمل فوق وشيش التسجيل" },
+  // words squeezed into a moment, where the timing lost the reader at a going back (Ahmad, 27 Dec, Muhammad al-Zubaidi's
+  // al-Baqara 249-252): aligned again. idle: a file with none of them lacks nothing (its sound is not read for it)
+  { key: "squeeze", v: 1, name: "الكلمات المضغوطة", idle: (d) => !Munajjam.squeezed(d).length },
 ];
 const stagesNow = () => Object.fromEntries(STAGES.map((x) => [x.key, x.v]));
 function lacking(doc, pauseMs) {   // the index of the first stage the file lacks, or -1
   const had = doc.stages || { words: 1 };
-  let i = STAGES.findIndex((x) => (had[x.key] || 0) < x.v);
+  let i = STAGES.findIndex((x) => (had[x.key] || 0) < x.v && !(x.idle && x.idle(doc)));
   if (pauseMs != null && Math.abs((doc.min_pause || 0.3) - pauseMs / 1000) > 1e-9 && (i < 0 || i > 1)) i = 1;
   return i;
 }
+// what the list says of words still squeezed (unsqueeze), after what it says of a surah done
+const squeezeNote = (d) => ((d.squeezed || []).length ? "، ⚠ كلمات مضغوطة تحتاج سماعك: " + d.squeezed.map((x) => "آية " + AR(x.ayah_number)).join("، ") : "");
 // edited by hand before the places were recorded (hand_spans): which places is not known, so the whole file is the reviewer's.
 // A file that records its stages came after them (5edcc4c), so an edit by hand would have recorded its places: its "+manual"
 // came from a going back added by autoRepeats (until 10 Dec; 41 of Badr's files, none edited, were never finished so)
@@ -418,10 +424,36 @@ async function finishStages(doc, from, getFile, audio, sil, pauseMs, onStep) {
   if (at(8)) { d = await mendCuts(d, getFile, sil, audio, onStep); mark("cuts"); }
   if (at(9)) { d = await stopWords(d, getFile, sil, audio, onStep); mark("stopword"); }
   if (at(10)) { d = Munajjam.closeGaps(Munajjam.regroup(d, sil), sil, doc.hand_spans); mark("hiss"); }
+  if (at(11)) { d = await unsqueeze(d, getFile, sil, audio, onStep); mark("squeeze"); }
   // the places the reviewer changed by hand stay as the reviewer left them
   if ((doc.hand_spans || []).length) { const st = d.stages; d = Munajjam.keepHand(d, doc, doc.hand_spans); d.stages = st; }
   return d;
 }
+/* timingOf(seg, cuts): the timing head over a stretch of sound, heard sentence by sentence: in pieces from cut to cut (samples,
+   whole frames; a piece under 2 s goes with the one after it), each by a session of its own. In one session of five minutes
+   the head can go on holding the last letter before a stop through the sentence after it, and a going back after the stop is
+   then not seen (Muhammad al-Zubaidi's al-Baqara 250-251, the edited recording, Ahmad, 27 Dec: the ending of «الْكَافِرِينَ»
+   held 2.3 s over «فَهَزَمُوهُم», which a session begun in the stop hears letter by letter). Measured: docs/HANDOFF.md.
+   Returns { frames, classes, values, pieces: [{ session, from, to (frames) }] }. */
+async function timingOf(seg, cuts) {
+  const at = [0]; cuts.forEach((c) => { if (c - at[at.length - 1] >= 2 * RATE && seg.length - c >= 2 * RATE) at.push(c); });
+  const H = [], pieces = [];
+  for (let k = 0; k < at.length; k++) {
+    const x = seg.subarray(at[k], k + 1 < at.length ? at[k + 1] : seg.length); let session = null;
+    const h = (await withModel(() => { session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
+      for (let i = 0; i < x.length; i += RATE * 10) session.push(x.subarray(i, Math.min(x.length, i + RATE * 10)));
+      return session.finish(); })).get("timing_log_probs");
+    H.push(h); pieces.push({ session, from: at[k] / HOP, to: k + 1 < at.length ? at[k + 1] / HOP : at[k] / HOP + h.frames });
+  }
+  // the frames of each piece at their own place; one a piece came short of is its last one again
+  const classes = H[0].classes, frames = pieces[pieces.length - 1].to, values = H.length === 1 ? H[0].values : new Float32Array(frames * classes);
+  if (H.length > 1) H.forEach((h, k) => { const { from, to } = pieces[k], n = Math.min(h.frames, to - from);
+    values.set(h.values.subarray(0, n * classes), from * classes);
+    for (let f = from + n; f < to; f++) values.set(h.values.subarray((h.frames - 1) * classes, h.frames * classes), f * classes); });
+  return { frames, classes, values, pieces };
+}
+// where a stretch from a to b seconds is cut for timingOf: the middle of every stop of min seconds or longer, in samples
+const stopCuts = (sil, a, b, min) => (sil ? sil.stops(a, b, min).map(([x, y]) => Math.round((((x + y) / 2 - a) * RATE) / HOP) * HOP).filter((c) => c > 0) : []);
 /* One file: takes of about five minutes cut where it is quietest, each heard by the model and aligned from where the one
    before ended; then the spoken words in time order, with every going back. */
 async function timeFile(file, surah, o, onStep, reopen) {
@@ -451,22 +483,16 @@ async function timeFile(file, surah, o, onStep, reopen) {
     }
     for (let i = 0; i + 160 <= seg.length; i += 160) { let m = 0; for (let j = i; j < i + 160; j++) { const v = Math.abs(seg[j]); if (v > m) m = v; } levels.push(Math.max(-120, 20 * Math.log10(m + 1e-12))); }
     k += 1; onStep("المقطع " + AR(k) + " من نحو " + AR(takes) + ": النموذج يسمع…", Math.min(1, begin / audio.length));
-    let session = null;
-    const heads = await withModel(async () => { session = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-      for (let i = 0; i < seg.length; i += RATE * 10) session.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-      return session.finish(); }), h = heads.get("timing_log_probs");
+    const sil = Munajjam.silences(levels), h = await timingOf(seg, stopCuts(sil, begin / RATE, (begin + seg.length) / RATE, dq));
     onStep("المقطع " + AR(k) + ": حساب الأزمنة…", Math.min(1, begin / audio.length));
-    let backAt = null;
-    if (o.back && o.stopsOnly !== false) {
-      const sil = Munajjam.silences(levels), t0 = begin / RATE; backAt = new Uint8Array(h.frames);
-      if (sil) sil.quiet(t0, t0 + seg.length / RATE, dq).forEach(([a, b]) => { for (let f = Math.max(0, Math.floor((a - t0) * 50)); f < Math.min(h.frames, Math.ceil((b + 0.1 - t0) * 50)); f++) backAt[f] = 1; });
-      else backAt = null;
-    }
-    const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt, entries: state === 0 ? [entry] : null });
+    const backAt = o.back && o.stopsOnly !== false && sil ? sil.backAt(begin / RATE, h.frames, dq) : null;
+    const r = Tazmin.take(h, P, st, { start: state, last, width: WIDTH, back: o.back, fixed, backAt, entries: state === 0 ? [entry] : null });
     const off = begin / HOP; r.visits.forEach(([s, a, b]) => visits.push([s, off + a, off + b]));
-    // the ayat this take recited, as this page aligned them (the SDK then does not search for them itself)
-    const ay = r.visits.filter((v) => st[v[0]] >= 0).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
-    if (ay.length) try { session.reportRecited(surah, Math.min(...ay), Math.max(...ay)); } catch (e) { console.warn("[tazmin] reportRecited", e); }
+    // the ayat each piece of the take recited, as this page aligned them (the SDK then does not search for them itself)
+    h.pieces.forEach(({ session, from, to }) => {
+      const ay = r.visits.filter((v) => st[v[0]] >= 0 && v[1] >= from && v[1] < to).map((v) => words[pw[st[v[0]]]].ayah).filter((a) => a > 0);
+      if (ay.length) try { session.reportRecited(surah, Math.min(...ay), Math.max(...ay)); } catch (e) { console.warn("[tazmin] reportRecited", e); }
+    });
     state = r.end; begin += seg.length; if (last) break;
     cutsAt.push(Math.round((begin / RATE) * 1000) / 1000);
   }
@@ -477,7 +503,7 @@ async function timeFile(file, surah, o, onStep, reopen) {
   const sha = await TazminAudio.sha256(file, null, reopen);
   let doc = Munajjam.build({ surah, surahName: META.surahs[surah].name, reciter: o.reciter, reciterCode: o.reciterCode, audioFile: file.name, sha256: sha, spoken, levels, pauseMs: o.pauseMs, notTimed, durationMs: audio.duration * 1000, recording: o.recording, leadMs: o.leadMs });
   doc.stages = { words: STAGES[0].v, sentences: STAGES[1].v };
-  doc.take_cuts = cutsAt; doc.take_window = "behind";   // where the takes were cut; each later take could go back past its start (align.js)
+  doc.take_cuts = cutsAt; doc.take_window = "behind"; doc.heard_by = "sentence";   // where the takes were cut; each later take could go back past its start (align.js)
   doc = await finishStages(doc, 2, async () => file, audio, Munajjam.silences(levels), o.pauseMs, (t) => onStep(t, 1));
   if (o.review) await TazminReview.review({ doc, audio, model, client, surah, withModel, engineUrl: new URL("engine.js?v=3", location.href).href, onStep, stop: () => cancelled });
   return doc;
@@ -490,6 +516,46 @@ async function mp3Warn(file) {   // what the player will do with this MP3's time
   return p.vbr ? "ملف MP3 متغيّر المعدّل (VBR): الأزمنة صحيحة، لكن القفز في المشغّلات تقريبي (يقع قبل الموضع أو بعده بأجزاء من الثانية). للمراجعة الدقيقة استعمل WAV أو MP3 ثابت المعدّل." : null;
 }
 
+/* The name of the mushaf, its code and where its reading starts belong to one folder. nameFor(h) puts those of folder h in the
+   settings: the ones it had when it was open before in this page, else its own name, no code and 0. Until 27 Dec the name was
+   filled in only when the field was empty, so a folder opened after another without reloading the page was written under the
+   first one's name (Muhammad al-Zubaidi's as Majid al-Zamil's, Ahmad). What was typed before any folder was opened is the
+   first folder's. */
+const MUSHAFS = [], OF_MUSHAF = ["reciter", "rcode", "from"]; let mushaf = null;
+async function nameFor(h) {
+  let m = null; for (const x of MUSHAFS) if (await x.h.isSameEntry(h)) m = x;
+  if (m && m === mushaf) return;
+  const now = OF_MUSHAF.map((id) => $("#" + id).value);
+  if (mushaf) mushaf.v = now;
+  if (!m) MUSHAFS.push((m = { h, v: mushaf ? [h.name, "", "0"] : [now[0].trim() || h.name, now[1], now[2]] }));
+  mushaf = m; OF_MUSHAF.forEach((id, i) => { $("#" + id).value = m.v[i]; });
+}
+/* the name shown on the page itself, and the files of the folder that carry another one (named wrongly until 27 Dec, or the
+   name changed since): the name alone is written in them when the reviewer asks, their times not touched */
+const misnamed = () => { const o = opts(); return queue.filter((q) => q.named && (q.named[0] !== o.reciter || (o.reciterCode && q.named[1] !== o.reciterCode))); };
+function paintName() {
+  $("#mname").hidden = !dirHandle; if (!dirHandle) return;
+  const n = misnamed().length;
+  $("#mnamet").textContent = "اسم المصحف الذي يُكتب في الملفات: «" + opts().reciter + "»." + (n ? " ⚠ في المجلد " + AR(n) + " ملف تزمين باسم آخر." : "");
+  $("#mnamefix").hidden = !n; $("#mnamefix").textContent = "اكتب هذا الاسم فيها"; $("#mnamefix").disabled = busy;
+}
+async function fixNames() {
+  if (busy) return; const o = opts(), L = misnamed(); if (!L.length || !o.reciter) return;
+  const was = [...new Set(L.map((q) => q.named[0] || "بلا اسم"))];
+  if (!confirm("يُكتب الاسم «" + o.reciter + "» في " + AR(L.length) + " ملف، بدل: " + was.map((x) => "«" + x + "»").join("، ") + ".\nالأزمنة لا تتغير. أتابع؟")) return;
+  busy = true; paintName(); let n = 0;
+  try {
+    const out = await outDir(false);
+    for (const q of L) {
+      const fh = await out.getFileHandle(outFile(q.surah)), doc = JSON.parse(await (await fh.getFile()).text());
+      doc.reciter = o.reciter; if (o.reciterCode) doc.reciter_code = o.reciterCode;
+      const w = await fh.createWritable(); await w.write(fileText(doc)); await w.close();
+      q.named = [doc.reciter, doc.reciter_code || ""]; n += 1; say("كُتب الاسم في " + AR(n) + " من " + AR(L.length) + "…");
+    }
+    say("كُتب الاسم «" + o.reciter + "» في " + AR(n) + " ملف. الأزمنة كما هي.");
+  } catch (e) { console.error(e); say("كُتب الاسم في " + AR(n) + " ملف، ثم توقف: " + e.message); }
+  finally { busy = false; paintName(); }
+}
 // the folder
 // the surah of a file: a number at the start (leading zeros allowed: 1, 001, 0100), else one at the end (_036, -036, 036),
 // else the surah's name in the file's name (the longest that fits, so that «النساء» is not taken for «الناس»)
@@ -502,16 +568,19 @@ const surahOf = (name) => {
   return best;
 };
 async function pick() {
-  try { dirHandle = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { return; }
+  if (busy) { say("راصد يعمل الآن على «" + (dirHandle ? dirHandle.name : "ملف واحد") + "». انتظر حتى ينتهي أو ألغِه، ثم اختر مجلدًا آخر."); return; }
+  let h; try { h = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { return; }
+  if (busy) return;
+  dirHandle = h; await nameFor(h);
   queue = [];
   for await (const [name, h] of dirHandle.entries()) if (h.kind === "file" && AUDIO.test(name)) queue.push({ name, h, surah: surahOf(name), state: "wait", note: "" });
   queue.sort((a, b) => a.surah - b.surah || a.name.localeCompare(b.name));
-  if (!$("#reciter").value) $("#reciter").value = dirHandle.name;
   const out = await outDir(false);
   if (out) for (const q of queue) if (q.surah && (await exists(out, outFile(q.surah)))) {
     q.state = "had"; q.note = "مزمّنة من قبل";
     try {
       const doc = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text()), i = lacking(doc, opts().pauseMs);
+      q.named = [doc.reciter || "", doc.reciter_code || ""];
       // words 2 to 3 is the isti'adha alone: a recording that does not begin with it times the same, so the opening is heard first
       const op = i === 0 && (doc.stages || {}).words === 2, j = op ? lacking(Object.assign({}, doc, { stages: Object.assign({}, doc.stages, { words: 3 }) }), opts().pauseMs) : i;
       if (op && !byHand(doc)) { q.state = "old"; q.opening = true; q.from = j < 0 ? STAGES.length : j; q.note = "تنقصها: فحص الاستعاذة في أولها" + (j < 0 ? "" : "، " + stageNames(j, doc)); }
@@ -520,7 +589,7 @@ async function pick() {
       else if (i > 0) { q.state = "old"; q.from = i; q.note = "تنقصها: " + stageNames(i, doc); }
     } catch (e) { console.warn("[tazmin] stages", q.name, e); }
   }
-  paintQueue(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
+  paintQueue(); paintName(); $("#start").hidden = !queue.length; paintEta(); $("#hdr").hidden = $("#hdrnote").hidden = !queue.some((q) => /\.mp3$/i.test(q.name));
   (async () => { for (const q of queue) { q.len = await lengthOf(await q.h.getFile()); paintEta(); } paintQueue(); })();
   const nT = queue.filter((q) => q.surah && q.state === "wait").length, nO = queue.filter((q) => q.state === "old").length;
   $("#start").hidden = !nT && $("#skip").checked;
@@ -580,6 +649,7 @@ function paintQueue() {
 }
 async function runQueue(onlyOld) {
   if (busy) return; busy = true; cancelled = false; paused = false;
+  await nameFor(dirHandle); paintName();   // a file timed alone since may be another mushaf's
   $("#start").disabled = true; $("#pausebtn").hidden = false; $("#cancel").hidden = false;
   let lock = null; try { lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the computer may sleep */ }
   const o = opts(), out = await outDir(true), skip = $("#skip").checked;
@@ -596,19 +666,19 @@ async function runQueue(onlyOld) {
         const d0 = JSON.parse(await (await (await out.getFileHandle(outFile(q.surah))).getFile()).text());
         if (await istiadhaIn(d0, await q.h.getFile())) { fin = false; q.finishing = false; q.opening = false; q.redo = true; q.note = "في أولها استعاذة: تُزمَّن من جديد"; paintQueue(); }
       }
-      if (fin) { const d = await finishFile(q, out, o); q.state = "done"; q.finishing = false; q.note = "✓ أُكملت مراحلها: " + AR(d.total_breath_groups) + " جملة، " + AR(d.total_repetitions) + " رجوع — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث"; n += 1; prog("#total", n / todo.length); paintQueue(); continue; }
+      if (fin) { const d = await finishFile(q, out, o); q.state = "done"; q.finishing = false; q.note = "✓ أُكملت مراحلها: " + AR(d.total_breath_groups) + " جملة، " + AR(d.total_repetitions) + " رجوع" + squeezeNote(d) + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث"; n += 1; prog("#total", n / todo.length); paintQueue(); continue; }
       const file = await q.h.getFile();
       if (q.len == null) q.len = await lengthOf(file);
       const doc = await timeFile(file, q.surah, o, (t, p) => { say(META.surahs[q.surah].name + " — " + t); prog("#prog", p); q.part = o.review ? (/المراجعة/.test(t) ? SPEED.time / (SPEED.time + SPEED.review) + (p || 0) * SPEED.review / (SPEED.time + SPEED.review) : (p || 0) * SPEED.time / (SPEED.time + SPEED.review)) : p || 0; }, () => q.h.getFile());
       ran.audio += doc.audio_duration || q.len || 0; ran.secs += (performance.now() - t0) / 1000;
-      await writeTimed(out, q.surah, doc);
-      q.state = "done"; q.redo = false; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
+      await writeTimed(out, q.surah, doc); q.named = [o.reciter, o.reciterCode];
+      q.state = "done"; q.redo = false; q.note = AR(doc.total_ayahs) + " آية، " + AR(doc.total_breath_groups) + " جملة، " + AR(doc.total_repetitions) + " رجوع" + (doc.review && doc.review.places ? "، " + AR(doc.review.places.length) + " موضع للمراجعة" : "") + (doc.not_timed.length ? "، ⚠ " + AR(doc.not_timed.length) + " كلمة لم تُزمَّن" : "") + squeezeNote(doc) + " — في " + AR(Math.round((performance.now() - t0) / 1000)) + " ث";
     } catch (e) { console.error(e); const was = q.finishing ? "old" : "wait"; q.finishing = false; if (e.code === "cancelled") { q.state = was; break; } q.state = "err"; q.note = qlSay(e); }
     n += 1; prog("#total", n / todo.length); paintQueue();
   }
   clearInterval(ticker); paintEta();
   if (lock) lock.release().catch(() => {});
-  busy = false; prog("#prog", null); $("#start").disabled = false; $("#pausebtn").hidden = true; $("#cancel").hidden = true;
+  busy = false; paintName(); prog("#prog", null); $("#start").disabled = false; $("#pausebtn").hidden = true; $("#cancel").hidden = true;
   const left = queue.filter((q) => q.state === "wait" && q.surah).length;
   say(cancelled ? "أُلغي الطابور." : "انتهى: " + AR(queue.filter((q) => q.state === "done").length) + " سورة زُمّنت أو أُكملت مراحلها الآن. الملفات في مجلد «" + ($("#outname").value || "alignments_tajweedformer") + "»." + (onlyOld === true && left ? " بقي " + AR(left) + " ملفًا لم يُزمَّن: اضغط «ابدأ تزمين المجلد»." : ""));
 }
@@ -945,60 +1015,87 @@ async function takeCuts(audio, fromS) {
 async function mendCuts(doc, getFile, sil, audio, onStep) {
   if (!sil || doc.take_window === "behind") return doc;
   await ready();
-  const file = await getFile(), cuts = doc.take_cuts || await takeCuts(audio, 0);
-  const dq = Math.min(doc.min_pause || 0.3, 0.3), key = doc.surah_number + ":" + !!doc.basmala;
-  if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
-  const pl = await planCache.get(key);
-  const flatOf = (d) => { const f = []; d.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) f.push(w); })); return f.sort((p, q) => p.start - q.start); };
-  const sig = (ws) => ws.map((w) => w.ayah_number + ":" + w.word_index + (w.is_repetition ? "R" : ""));
-  const mended = [];
+  const cuts = doc.take_cuts || await takeCuts(audio, 0), mended = [];
   for (const [ci, c] of cuts.entries()) {
     if (onStep) onStep("حدود المقاطع: " + AR(ci + 1) + " من " + AR(cuts.length) + "…");
     try {
       const gs = (doc.breath_groups || []).slice().sort((x, y) => x.start_time - y.start_time);
       let g0 = -1; gs.forEach((g, i) => { if (g.start_time <= c) g0 = i; }); while (g0 > 0 && gs[g0].is_repetition) g0 -= 1;
       if (g0 < 0) continue;
-      const s0 = gs[g0].start_time, next = cuts[ci + 1] != null ? cuts[ci + 1] : Infinity;
-      for (let g1 = gs.findIndex((g) => g.end_time > c); g1 >= 0 && g1 < gs.length && gs[g1].end_time < next; g1++) {
-        const s1 = gs[g1].end_time;
-        if ((doc.hand_spans || []).some(([x, y]) => s1 > x && s0 < y)) break;   // a place changed by hand
-        const flat = flatOf(doc), old = flat.filter((w) => w.start >= s0 - 0.02 && w.start < s1);
-        const firsts = old.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
-        if (!firsts.length || firsts.some((w) => w.ayah_number <= 0)) break;
-        // the words from the first one of the stretch on, 40 past the furthest the old timing has in it: the new reading goes
-        // as far as the sound does, and where it is at the stretch's end is compared with where the old one is
-        const w0 = pl.words.findIndex((x) => x.ayah === firsts[0].ayah_number && x.index === firsts[0].word_index);
-        const wl = pl.words.findIndex((x) => x.ayah === firsts[firsts.length - 1].ayah_number && x.index === firsts[firsts.length - 1].word_index);
-        if (w0 < 0 || wl < w0) break;
-        const idx = []; pl.pw.forEach((wi, i) => { if (wi >= w0 && wi <= wl + 40) idx.push(i); });
-        const P = idx.map((i) => pl.P[i]), pw = idx.map((i) => pl.pw[i]), { st } = Tazmin.states(P, pw);
-        const fixed = new Uint8Array(st.length); for (let x = 0; x + 1 < st.length; x++) if (st[x] < 0 && st[x + 1] >= 0) { const w = pl.words[pw[st[x + 1]]]; if (Munajjam.fixedWord(doc.surah_number, w.ayah, w.index)) fixed[x] = 1; }
-        const a = Math.round(s0 * RATE), seg = await audio.read(a, Math.max(1, Math.round(s1 * RATE) - a));
-        const h = (await withModel(() => { const ses = model.session({ sampleRate: RATE, heads: ["timing_log_probs"] });
-          for (let i = 0; i < seg.length; i += RATE * 10) ses.push(seg.subarray(i, Math.min(seg.length, i + RATE * 10)));
-          return ses.finish(); })).get("timing_log_probs");
-        const backAt = new Uint8Array(h.frames);
-        sil.quiet(s0, s1, dq).forEach(([x, y]) => { for (let f = Math.max(0, Math.floor((x - s0) * 50)); f < Math.min(h.frames, Math.ceil((y + 0.1 - s0) * 50)); f++) backAt[f] = 1; });
-        const r = Tazmin.take({ frames: h.frames, classes: h.classes, values: h.values }, P, st, { start: 0, last: false, width: WIDTH, back: opts().back || 15, fixed, backAt });
-        const at = (f) => Math.min(s1, s0 + (f * FRAME_MS) / 1000), seen = new Set();
-        const words = Tazmin.spoken(r.visits, st, pw).words.map((w) => { const x = pl.words[w.word], k = x.ayah + ":" + x.index, rep = seen.has(k); seen.add(k);
-          return { ayah_number: x.ayah, word_index: x.index, word: (old.find((f) => f.ayah_number === x.ayah && f.word_index === x.index) || {}).word || x.text, start: at(w.start), end: at(w.end), is_repetition: rep }; });
-        // in step: the new reading ends on the word the old one ends the stretch on, and reads the same words the first time
-        const oL = old[old.length - 1], nL = words[words.length - 1];
-        if (!nL || nL.ayah_number !== oL.ayah_number || nL.word_index !== oL.word_index) continue;   // not yet: one more sentence
-        if (sig(old).join() !== sig(words).join()) {
-          const nd = Munajjam.replaceStretch(doc, s0, s1, words);
-          if (!nd) continue;
-          doc = nd; mended.push({ cut: c, from: s0, to: s1, ayahs: [firsts[0].ayah_number, nL.ayah_number], before: old.length, after: words.length });
-        }
-        break;
-      }
+      const r = await realign(doc, sil, audio, gs, g0, gs.findIndex((g) => g.end_time > c), cuts[ci + 1] != null ? cuts[ci + 1] : Infinity);
+      if (r && r.changed) { doc = r.doc; mended.push(Object.assign({ cut: c }, r.log)); }
     } catch (e) { console.warn("[tazmin] mendCuts", c, e); }
   }
   doc.take_cuts = cuts;
   if (!mended.length) return doc;
   doc = Munajjam.regroup(doc, sil);
   doc.cuts_mended = (doc.cuts_mended || []).concat(mended);
+  return doc;
+}
+/* realign: the words from the start of sentence g0 to the end of sentence g1, or of the first sentence after it (ending
+   before `until`) where the new reading is in step with the old, aligned again on that stretch alone, going back allowed at
+   its stops as in the timing. ok(words), when given, says whether a reading in step will do. Null when none does, or when
+   the reviewer changed the stretch by hand; else { doc, changed, log }. */
+async function realign(doc, sil, audio, gs, g0, g1, until, ok) {
+  const key = doc.surah_number + ":" + !!doc.basmala, dq = Math.min(doc.min_pause || 0.3, 0.3);
+  if (!planCache.has(key)) planCache.set(key, plan(doc.surah_number, !!doc.basmala));
+  const pl = await planCache.get(key), flat = [];
+  doc.ayahs.forEach((a) => a.words.forEach((w) => { if (w.start != null) flat.push(w); })); flat.sort((p, q) => p.start - q.start);
+  const sig = (ws) => ws.map((w) => w.ayah_number + ":" + w.word_index + (w.is_repetition ? "R" : ""));
+  const s0 = gs[g0].start_time;
+  for (; g1 >= 0 && g1 < gs.length && gs[g1].end_time < until; g1++) {
+    const s1 = gs[g1].end_time;
+    if ((doc.hand_spans || []).some(([x, y]) => s1 > x && s0 < y)) return null;   // a place changed by hand
+    const old = flat.filter((w) => w.start >= s0 - 0.02 && w.start < s1);
+    const firsts = old.filter((w) => !w.is_repetition).sort((p, q) => p.ayah_number - q.ayah_number || p.word_index - q.word_index);
+    if (!firsts.length || firsts.some((w) => w.ayah_number <= 0)) return null;
+    // the words from the first one of the stretch on, 40 past the furthest the old timing has in it: the new reading goes
+    // as far as the sound does, and where it is at the stretch's end is compared with where the old one is
+    const w0 = pl.words.findIndex((x) => x.ayah === firsts[0].ayah_number && x.index === firsts[0].word_index);
+    const wl = pl.words.findIndex((x) => x.ayah === firsts[firsts.length - 1].ayah_number && x.index === firsts[firsts.length - 1].word_index);
+    if (w0 < 0 || wl < w0) return null;
+    const idx = []; pl.pw.forEach((wi, i) => { if (wi >= w0 && wi <= wl + 40) idx.push(i); });
+    const P = idx.map((i) => pl.P[i]), pw = idx.map((i) => pl.pw[i]), { st } = Tazmin.states(P, pw);
+    const fixed = new Uint8Array(st.length); for (let x = 0; x + 1 < st.length; x++) if (st[x] < 0 && st[x + 1] >= 0) { const w = pl.words[pw[st[x + 1]]]; if (Munajjam.fixedWord(doc.surah_number, w.ayah, w.index)) fixed[x] = 1; }
+    const a = Math.round(s0 * RATE), seg = await audio.read(a, Math.max(1, Math.round(s1 * RATE) - a));
+    const h = await timingOf(seg, stopCuts(sil, s0, s1, dq));
+    const r = Tazmin.take(h, P, st, { start: 0, last: false, width: WIDTH, back: opts().back || 15, fixed, backAt: sil.backAt(s0, h.frames, dq) });
+    const at = (f) => Math.min(s1, s0 + (f * FRAME_MS) / 1000), seen = new Set();
+    const words = Tazmin.spoken(r.visits, st, pw).words.map((w) => { const x = pl.words[w.word], k = x.ayah + ":" + x.index, rep = seen.has(k); seen.add(k);
+      return { ayah_number: x.ayah, word_index: x.index, word: (old.find((f) => f.ayah_number === x.ayah && f.word_index === x.index) || {}).word || x.text, start: at(w.start), end: at(w.end), is_repetition: rep }; });
+    // in step: the new reading ends on the word the old one ends the stretch on, and reads the same words the first time
+    const oL = old[old.length - 1], nL = words[words.length - 1];
+    if (!nL || nL.ayah_number !== oL.ayah_number || nL.word_index !== oL.word_index || (ok && !ok(words))) continue;   // not yet: one more sentence
+    if (!ok && sig(old).join() === sig(words).join()) return { doc, changed: false };
+    const nd = Munajjam.replaceStretch(doc, s0, s1, words);
+    if (nd) return { doc: nd, changed: true, log: { from: s0, to: s1, ayahs: [firsts[0].ayah_number, nL.ayah_number], before: old.length, after: words.length } };
+  }
+  return null;
+}
+/* unsqueeze: words squeezed into a moment (Munajjam.squeezed) are the sign that the timing lost the reader: a going back it
+   did not follow, and the words ran on ahead of the voice until a false going back brought them to it (Muhammad al-Zubaidi's
+   al-Baqara 249-252, Ahmad, 27 Dec: «يضيف إعادات ليست إعادات»). The stretch from the sentence before them on is aligned again
+   (realign) and taken when its words are no longer squeezed. Those that stay so are recorded (squeezed), and the list of
+   surahs says where, to be heard. */
+async function unsqueeze(doc, getFile, sil, audio, onStep) {
+  if (!sil) return doc;
+  const tried = new Set(), mended = [];
+  for (let n = 1; n < 500; n++) {
+    const p = Munajjam.squeezed(doc).find((x) => !tried.has(x.ayah_number + ":" + x.word_index)); if (!p) break;
+    tried.add(p.ayah_number + ":" + p.word_index);
+    if (onStep) onStep("كلمات مضغوطة " + AR(n) + ": آية " + AR(p.ayah_number) + "…");
+    try {
+      await ready();
+      const gs = (doc.breath_groups || []).slice().sort((x, y) => x.start_time - y.start_time);
+      let g0 = -1; gs.forEach((g, i) => { if (g.start_time <= p.start + 0.02) g0 = i; });
+      if (g0 > 0) g0 -= 1; while (g0 > 0 && gs[g0].is_repetition) g0 -= 1;
+      if (g0 < 0) continue;
+      const pace = Munajjam.paceOf(doc), r = await realign(doc, sil, audio, gs, g0, gs.findIndex((g) => g.end_time >= p.end - 0.02), p.end + 120, (ws) => !Munajjam.squeezedIn(ws, pace).length);
+      if (r) { doc = Munajjam.regroup(r.doc, sil); mended.push(r.log); }
+    } catch (e) { console.warn("[tazmin] unsqueeze", p, e); }
+  }
+  if (mended.length) { doc = Munajjam.closeGaps(doc, sil, doc.hand_spans); doc.unsqueezed = (doc.unsqueezed || []).concat(mended); }
+  const left = Munajjam.squeezed(doc); if (left.length) doc.squeezed = left; else delete doc.squeezed;
   return doc;
 }
 /* istiadhaIn(doc, file): whether a file timed before the isti'adha had its place (words 2) begins with it. Timed so, the
@@ -1090,6 +1187,7 @@ async function one() {
   if (!inIt) { say("لم يبدأ التزمين: الملف «" + h.name + "» ليس في المجلد «" + base.name + "». اختر المجلد الذي فيه الملف."); return; }
   busy = true; cancelled = false; $("#one").disabled = true; const t0 = performance.now();
   try {
+    await nameFor(base);
     const file = await h.getFile();
     const len = await lengthOf(file), r = rate(), eta = () => { $("#eta").textContent = "⏱ مدة الملف " + hm(len) + "، ويستغرق نحو " + hm(len * r) + ($("#rv").checked ? " مع المراجعة" : "") + " · مضى " + hm((performance.now() - t0) / 1000) + "."; };
     eta(); const ticker = setInterval(eta, 5000);
@@ -1099,9 +1197,9 @@ async function one() {
     say("تمّ في " + AR(Math.round((performance.now() - t0) / 1000)) + " ثانية، وكُتب " + outFile(surah) + " في «" + base.name + "/" + out.name + "» كما في تزمين المجلد. راجعه أدناه، و«احفظ» يحفظه في مكانه.");
     openEditor(w.doc, file, async (d) => { const x = await w.fh.createWritable(); await x.write(fileText(d)); await x.close(); });
     // the same folder open in Rased: its list says the surah is timed
-    if (dirHandle && (await dirHandle.isSameEntry(base))) { const q = queue.find((x) => x.name === h.name); if (q) { q.state = "done"; q.redo = false; q.note = "✓ زُمّنت وحدها"; paintQueue(); } }
+    if (dirHandle && (await dirHandle.isSameEntry(base))) { const q = queue.find((x) => x.name === h.name); if (q) { q.state = "done"; q.redo = false; q.note = "✓ زُمّنت وحدها"; q.named = [w.doc.reciter || "", w.doc.reciter_code || ""]; paintQueue(); } }
   } catch (e) { console.error(e); say(qlSay(e)); }
-  finally { busy = false; prog("#prog", null); $("#one").disabled = false; }
+  finally { busy = false; prog("#prog", null); $("#one").disabled = false; if (dirHandle) await nameFor(dirHandle); paintName(); }
 }
 async function openForReview() {
   try {
@@ -1122,6 +1220,8 @@ const KEEP = ["outname", "pause", "back", "rec", "lead", "basmala", "skip", "rv"
 try { const v = JSON.parse(localStorage.getItem("tazmin.settings") || "{}"); KEEP.forEach((id) => { if (!(id in v)) return; const e = $("#" + id); if (e.type === "checkbox") e.checked = !!v[id]; else e.value = v[id]; }); } catch (e) { /* none kept */ }
 KEEP.forEach((id) => $("#" + id).addEventListener("change", () => { const v = {}; KEEP.forEach((x) => { const e = $("#" + x); v[x] = e.type === "checkbox" ? e.checked : e.value; }); try { localStorage.setItem("tazmin.settings", JSON.stringify(v)); } catch (e) { /* private window */ } }));
 $("#pick").onclick = pick; $("#start").onclick = runQueue; $("#one").onclick = one;
+$("#mnameset").onclick = () => { $("#setdlg").showModal(); $("#reciter").focus(); }; $("#mnamefix").onclick = fixNames;
+$("#reciter").oninput = $("#rcode").oninput = paintName;
 $("#onepick").onclick = onePick; $("#openrev").onclick = openForReview;
 $("#pausebtn").onclick = () => { paused = !paused; $("#pausebtn").textContent = paused ? "▶ استأنف" : "⏸ إيقاف مؤقت"; say(paused ? "متوقف مؤقتًا…" : "استؤنف."); };
 $("#rv").onchange = $("#skip").onchange = () => paintEta();

@@ -60,6 +60,23 @@
       floor, speech, line, edge,
       // the quiet stretches between a and b seconds, each [start, end] in seconds, min seconds or longer
       quiet(a, b, min) { return runs(Math.max(0, Math.floor(a * 100)), Math.min(levels.length, Math.ceil(b * 100)), line).filter(([x, y]) => (y - x) / 100 >= min - 1e-9).map(([x, y]) => [x / 100, y / 100]); },
+      /* where a going back may begin, for the alignment (align.js backAt): a flag per frame of 20 ms of the stretch that begins
+         at t0 seconds, up inside a stop of min seconds or longer and for 0.1 s after it. A burst of the hiss of 10-20 ms does
+         not end a silence (as in up and down), and a silence the stretch begins inside is measured from its own beginning, up
+         to 3 s back. Until 27 Dec both hid stops from the alignment (Muhammad al-Zubaidi's al-Baqara, the edited recording,
+         Ahmad: the stop after «بِنَهَرٍ», 249, 0.38 s with 10 ms over the line in it; the one before «كَم», cut by the end of a
+         take): the going back there could not be taken, and the words were squeezed until a false one brought them back. */
+      backAt(t0, frames, min) {
+        const out = new Uint8Array(frames);
+        this.stops(Math.max(0, t0 - 3), t0 + frames / 50, min).forEach(([x, y]) => { for (let f = Math.max(0, Math.floor((x - t0) * 50)); f < Math.min(frames, Math.ceil((y + 0.1 - t0) * 50)); f++) out[f] = 1; });
+        return out;
+      },
+      // the silences of min seconds or longer between a and b, a burst of 10-20 ms inside one not ending it: [start, end]
+      stops(a, b, min) {
+        const m = [];
+        runs(Math.max(0, Math.floor(a * 100)), Math.min(levels.length, Math.ceil(b * 100)), line).forEach(([x, y]) => { const p = m[m.length - 1]; if (p && x - p[1] < 3) p[1] = y; else m.push([x, y]); });
+        return m.filter(([x, y]) => (y - x) / 100 >= min - 1e-9).map(([x, y]) => [x / 100, y / 100]);
+      },
       // at a stop between a and b: [where the sound before it ends, where the sound after it begins], the soft rise and fall
       // of the voice counted as sound (an-Nisa, Badr al-Turki: the start of يَا أَيُّهَا found so fell on Ahmad's own marks, 0-20 ms)
       edges(a, b, lo, hi) {
@@ -474,6 +491,24 @@
     out.gaps_closed = { to_first: n.a, to_second: n.b, halved: n.both, seconds: r(secs) };
     return cuts(out, sil);
   }
+  /* squeezed(doc): words squeezed into a moment: five or more in a row whose time for their letters is under SQUEEZE of the
+     reader's own pace (paceOf: the middle one of the surah's words). No reader reads so: the timing lost him there. Each
+     { ayah_number, word_index, word, start, end, words } from its first word. squeezedIn(words, pace): the same in a list of
+     words in time order. */
+  const SQUEEZE = 0.35, SQUEEZE_RUN = 5;
+  const lettersOf = (t) => Math.max(1, (t.match(/[\u0621-\u064A\u0671]/g) || []).length);
+  const timedWords = (doc) => { const f = []; doc.ayahs.forEach((a) => (a.words || []).forEach((w) => { if (w.start != null && w.end != null) f.push(w); })); return f.sort((x, y) => x.start - y.start); };
+  function paceOf(doc) { const p = timedWords(doc).map((w) => (w.end - w.start) / lettersOf(w.word)).sort((x, y) => x - y); return p.length ? p[p.length >> 1] : 0; }
+  function squeezedIn(ws, pace) {
+    const out = [], q = (i, j) => { let t = 0, l = 0; for (let k = i; k < j; k++) { t += ws[k].end - ws[k].start; l += lettersOf(ws[k].word); } return t < SQUEEZE * pace * l; };
+    for (let i = 0; i + SQUEEZE_RUN <= ws.length;) {
+      if (!q(i, i + SQUEEZE_RUN)) { i += 1; continue; }
+      let j = i + SQUEEZE_RUN; while (j < ws.length && q(j + 1 - SQUEEZE_RUN, j + 1)) j += 1;
+      out.push({ ayah_number: ws[i].ayah_number, word_index: ws[i].word_index, word: ws[i].word, start: ws[i].start, end: ws[j - 1].end, words: j - i }); i = j;
+    }
+    return out;
+  }
+  const squeezed = (doc) => squeezedIn(timedWords(doc), paceOf(doc));
   /* doubtsOf(doc, sil): the places to listen to of the words as they are, nothing moved (regroup finds them so too) */
   function doubtsOf(doc, sil) {
     if (!sil) return doc.doubts || [];
@@ -720,6 +755,6 @@
     });
     return out;
   }
-  const api = { heldMeeting, holdOf, stopPlaces, liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
+  const api = { squeezed, squeezedIn, paceOf, heldMeeting, holdOf, stopPlaces, liveGroups, dropWord, readings, fitStop, ayahStop, noGoingBack, doubtsOf, closeGaps, gapOwner, handSpans, keepHand, replaceStretch, fixedWord, build, toTiers, fromTiers, cuts, cutSeq, silences, levelsOfPeaks, regroup, addRepeat, repeatWords };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Munajjam = api;
 })(typeof self !== "undefined" ? self : this);

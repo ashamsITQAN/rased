@@ -325,6 +325,21 @@ if (JSON.stringify(why) !== JSON.stringify(want.why) || JSON.stringify(quiet[0])
   const cd = mj.cuts({ ayahs: [{ start: 1, end: 2 }, { start: 3, end: 4 }], breath_groups: [], audio_duration: 5, hand_cuts: [2.7, 3.5] }, null);
   if (cd.ayahs[0].cut_end !== 2.7 || JSON.stringify(cd.hand_cuts) !== "[2.7]") fails.push("munajjam cuts hand: " + JSON.stringify(cd));
 }
+// where a going back may begin (silences.backAt): a burst of 10 ms of the hiss does not end a stop, a stop the stretch begins
+// inside is whole, a sound of 30 ms does end one; and words squeezed into a moment are found (Muhammad al-Zubaidi's al-Baqara
+// 249-252, the edited recording, Ahmad, 27 Dec)
+{
+  const mj = require("../munajjam.js"), L = new Float32Array(3000).fill(-10), q = (a, b) => { for (let i = a; i < b; i++) L[i] = -40; };
+  q(0, 20); q(500, 512); q(513, 538); q(1000, 1080); q(2000, 2018); q(2021, 2040); q(2900, 3000);
+  const sil = mj.silences(L), up = (t0, n) => { const f = sil.backAt(t0, n, 0.3), o = []; f.forEach((v, i) => { if (v && !f[i - 1]) o.push(i); if (v && !f[i + 1]) o.push(i); }); return o.join(); };
+  if (up(4, 100) !== "50,73") fails.push("munajjam backAt burst: " + up(4, 100));
+  if (up(10.73, 100) !== "0,8") fails.push("munajjam backAt at a take's start: " + up(10.73, 100));
+  if (up(19, 100) !== "") fails.push("munajjam backAt two short quiets: " + up(19, 100));
+  const ws = Array.from({ length: 30 }, (_, i) => ({ word: "قَالُوا", ayah_number: 1, word_index: i + 1 })); let t = 0;
+  ws.forEach((w, i) => { w.start = t; t += i >= 10 && i < 17 ? 0.1 : 1; w.end = t; });
+  const S = mj.squeezed({ ayahs: [{ ayah_number: 1, words: ws }] });
+  if (S.length !== 1 || S[0].word_index !== 10 || S[0].words !== 9) fails.push("munajjam squeezed: " + JSON.stringify(S));
+}
 // A WAV written as RF64 (al-Baqara at 48 kHz from a recorder, 2.5 GB: Zafar al-Qulaib, Hasan al-Daghriri, Majid al-Zamil;
 // Ahmad) is read piece by piece as a RIFF one is: its data size from the ds64 chunk, not the 0xFFFFFFFF of its data chunk, so
 // a chunk after the samples is not taken for sound. The same samples as a RIFF of them, and its length from its header.
